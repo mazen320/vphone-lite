@@ -52,6 +52,24 @@ namespace Lite {
             Console.WriteLine("Rendered {0} {1} x {2}",name,w,h);
         }
         [STAThread] public static int Main(string[] args) {
+            // The real control window can outlive its launch script and keep
+            // the inherited output handles open. Reproduce this without a VM.
+            if(args.Length==2 && args[0]=="--hold-output") {
+                Console.WriteLine("child ready");
+                bool released=SpinWait.SpinUntil(()=>File.Exists(args[1]),7000);
+                File.WriteAllText(args[1]+".tmp",released?"released":"timed out");
+                File.Move(args[1]+".tmp",args[1]+".done");
+                return 0;
+            }
+            if(args.Length==2 && args[0]=="--pass-output") {
+                var child=new System.Diagnostics.ProcessStartInfo(
+                    System.Reflection.Assembly.GetExecutingAssembly().Location,
+                    "--hold-output "+Runtime.Quote(args[1])) {
+                    UseShellExecute=false, CreateNoWindow=true, RedirectStandardInput=true
+                };
+                using(var p=System.Diagnostics.Process.Start(child))p.StandardInput.Close();
+                return 0;
+            }
             var capture=Environment.GetEnvironmentVariable("LITE_TEST_CAPTURE");
             if(!string.IsNullOrEmpty(capture) && args.Length>1 && args[0]=="-M") {
                 File.WriteAllLines(capture+".tmp",args.Concat(new []{Environment.GetEnvironmentVariable("VPHONE_HOST_MEMORY"),
@@ -64,6 +82,12 @@ namespace Lite {
             Directory.CreateDirectory(root);
             try {
                 var rt=new Runtime(root,args[0]);
+                string release=Path.Combine(root,"release-child");
+                Runtime.Run(System.Reflection.Assembly.GetExecutingAssembly().Location,
+                    "--pass-output "+Runtime.Quote(release),root,0,delegate{},new LaunchSettings(0,false));
+                File.WriteAllText(release,"");
+                Expect(SpinWait.SpinUntil(()=>File.Exists(release+".done"),10000),"Missing inherited-output child");
+                Expect(File.ReadAllText(release+".done")=="released","Launch waited for a long-lived control window");
                 var start=new System.Diagnostics.ProcessStartInfo {UseShellExecute=false};
                 start.EnvironmentVariables.Clear();
                 new LaunchSettings(2,false).Apply(start);

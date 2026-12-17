@@ -77,20 +77,33 @@ namespace Lite {
             if(cache>0) info.EnvironmentVariables["VPHONE_TB_SIZE"]=cache.ToString();
             if(session!=null) session.Apply(info);
             var errors = new StringBuilder();
+            var outputClosed=new TaskCompletionSource<bool>();
+            var errorClosed=new TaskCompletionSource<bool>();
             string lastOutput = null;
             using(var p = new Process { StartInfo=info }) {
                 p.OutputDataReceived += delegate(object _, DataReceivedEventArgs e) {
+                    if(e.Data==null){outputClosed.TrySetResult(true);return;}
                     if(String.IsNullOrWhiteSpace(e.Data)) return;
                     lastOutput=e.Data.Substring(0, Math.Min(e.Data.Length, 512));
                     line(e.Data);
                 };
                 p.ErrorDataReceived += delegate(object _, DataReceivedEventArgs e) {
+                    if(e.Data==null){errorClosed.TrySetResult(true);return;}
                     if(!String.IsNullOrWhiteSpace(e.Data)) lock(errors) if(errors.Length<2048) errors.AppendLine(e.Data);
                 };
                 p.Start(); p.StandardInput.Close(); p.BeginErrorReadLine(); p.BeginOutputReadLine();
-                p.WaitForExit();
+                if(session==null) {
+                    p.WaitForExit();
+                } else {
+                    // The phone control window inherits the script's pipes. The
+                    // parameterless overload would wait for the entire session.
+                    // A finite overload waits just for the script process.
+                    while(!p.WaitForExit(30000)) {}
+                    Task.WaitAll(new Task[]{outputClosed.Task,errorClosed.Task},500);
+                }
                 if(p.ExitCode!=0) {
-                    string text=errors.ToString().Trim();
+                    string text;
+                    lock(errors) text=errors.ToString().Trim();
                     throw new IOException(text.Length>0?text:(lastOutput??"The process stopped with code " + p.ExitCode + "."));
                 }
                 return p.ExitCode;
