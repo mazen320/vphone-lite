@@ -93,6 +93,25 @@ class TapTest(unittest.TestCase):
             tap.swipe(Q(), sleep=lambda _: None)
         self.assertEqual(calls, [True, None, False])
 
+    def test_phase_marks_and_single_sample_transition(self):
+        from unittest.mock import Mock
+        for change, expected in [(1, {"change": (0, 1), "content": (1, 2), "scroll": (2, 3)}),
+                                 (2, {"change": (0, 1), "scroll": (1, 2)})]:
+            probe = Mock()
+            probe.snapshot.side_effect = range(4)
+            probe.interval.side_effect = lambda a, b: (a, b)
+
+            def matches(sample, pattern, threshold, timeout, *, observe=None):
+                if observe is None:
+                    return 13
+                observe(None, 10 + change)
+                return 12
+
+            with patch.object(tap, "wait_match", side_effect=matches), patch.object(tap, "swipe"), \
+                    patch.object(tap.time, "monotonic", return_value=10):
+                data = tap.trial(Mock(), None, (.2, .3), None, None, lambda _: 1, probe)
+            self.assertEqual(data["phases"], expected)
+
     def test_no_drag_on_unknown_content(self):
         with patch.object(tap, "wait_match", return_value=None), patch.object(tap, "swipe") as swipe:
             class Q:

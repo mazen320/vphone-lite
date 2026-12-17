@@ -67,6 +67,22 @@ The test opens Settings through the phone service and records a reference for th
 
 The test holds the icon for 100 ms and samples at most once every 75 ms while looking for content. The screen capture itself costs time. It samples every eighth pixel along both axes, writes temporary local screen data during the run and retains only timing summaries in the report. It counts missed checks separately. An unrecognized Settings launch stops further taps. Verify that all requested rounds finished and inspect the misses before comparing the medians.
 
+### Where the launch time goes
+
+For a separate profiling run, start the phone with the [Vulkan timing layer](../frames/README.md). Keep the window size unchanged. Pass the same options to the tap tool and add `--phases`. The tool validates the application and SEP CPU threads against the running emulator. It needs one Windows thread per guest CPU. This instrumentation is optional and stays outside the launcher.
+
+```powershell
+python -B tests/phone/test_phases.py
+python -B tests/phone/tap.py --checkout .build/vphone-windows --vm 'F:\TestPhone' --icon $x $y --out .build/control.json --settle 130 --order 011010010110 --phases
+python -B tests/phone/phases.py .build/control.json | Set-Content -Encoding ascii .build/phases.csv
+```
+
+Use generic filenames such as `control.json` and `trial.json`. The CSV includes the filename stem as the run name. Review it before sharing. A complete run exports three rows per attempt and excludes the warm-up. Only the cumulative `from_press_s` column uses the time of the screen sample. It is blank for missed milestones. The remaining columns cover individual intervals from the press to the first change, from that change to recognizable content, and from content to confirmed motion. If a single sample satisfies both visual checks there is no distinct content interval. Missing intervals have blank metrics.
+
+- `elapsed_s` measures time between counter readings. The first reading precedes the press. Subsequent readings follow image scoring. These durations can differ slightly from the differences between sample times.
+- `vcpu_s` adds up CPU time across application CPU threads. Dividing by elapsed time gives `vcpu_cores`. The busiest fraction measures the most active thread over the whole interval. Work can move between threads. `cpu_s` includes all emulator threads, including screen capture. `sep_s` covers the separate SEP CPU. `other_cpu_s` includes all remaining work. Windows accounts for CPU time in steps and the readings are sequential. Any excess of thread time over process time appears as `cpu_skew_s`.
+- Only complete presentation calls inside each interval count. Calls spanning a boundary can be missing on both sides. `first_ms` and `tail_ms` measure from the start of the interval to the first call start and from the last call start to the end. With zero calls both show the full interval. Count that delay once. With fewer than two calls there is no interval percentile. The time spent in these calls cannot measure GPU execution or displayed frames.
+
 ## Comparing storage
 
 The harness reads QMP `query-blockstats` around each launch and drag. The `io` field contains byte counts, operation counts and accumulated request times across guest-facing block devices. Backing layers are excluded to avoid double-counting. The counters include background guest traffic. Overlapping operations can add up to more time than elapsed. They do not capture all host I/O, Windows paging or physical drive latency.

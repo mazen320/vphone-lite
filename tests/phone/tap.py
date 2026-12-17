@@ -1,5 +1,6 @@
 """Time a Settings Home Screen tap and verify the response to one drag on a test phone."""
 import argparse
+from contextlib import ExitStack
 import json
 from pathlib import Path
 import socket
@@ -140,7 +141,10 @@ def reset(rpc, sample):
     return sample()
 
 
-def trial(q, sample, icon, content, moved, changed=None):
+def trial(q, sample, icon, content, moved, changed=None, probe=None):
+    marks = {}
+    if probe:
+        marks["press"] = probe.snapshot()
     start = time.monotonic()
     try:
         q.touch(*icon, True)
@@ -152,15 +156,29 @@ def trial(q, sample, icon, content, moved, changed=None):
     def screen_change(screen, captured):
         if changed and result["change_s"] is None and changed(screen) > 0.30:
             result["change_s"] = round(captured - start, 3)
+            if probe:
+                marks["change"] = probe.snapshot()
 
     seen = wait_match(sample, content, 0.80, 20, observe=screen_change)
     if seen is None:
         return result
     result["content_s"] = round(seen - start, 3)
+    if probe:
+        # A single image may satisfy both thresholds. No distinct interval
+        # exists between them in that case.
+        same = "change" in marks and result["change_s"] == result["content_s"]
+        marks["content"] = marks["change"] if same else probe.snapshot()
     swipe(q)
     scrolled = wait_match(sample, moved, 0.50, 4)
     if scrolled is not None:
         result["scroll_confirmed_s"] = round(scrolled - start, 3)
+        if probe:
+            marks["scroll"] = probe.snapshot()
+    if probe:
+        result["phases"] = {}
+        for left, right in (("press", "change"), ("change", "content"), ("content", "scroll")):
+            if left in marks and right in marks and marks[left] is not marks[right]:
+                result["phases"][right] = probe.interval(marks[left], marks[right])
     return result
 
 
@@ -186,6 +204,8 @@ def main():
                    help="Normalized Settings icon center on the first Home Screen")
     p.add_argument("--order", default="00000", help="0 keeps the original mask, 1 selects the larger L3")
     p.add_argument("--settle", type=int, default=130)
+    p.add_argument("--phases", action="store_true",
+                   help="Measure Windows CPU time and Vulkan calls. Requires the test layer.")
     args = p.parse_args()
     if (not args.order or set(args.order) - {"0", "1"} or args.settle < 0 or args.out.exists()
             or args.out.suffix.lower() != ".json" or not all(0 < x < 1 for x in args.icon)):
@@ -204,7 +224,11 @@ def main():
     if measure.session(args.vm) != state:
         raise RuntimeError("Phone session changed")
     rows = []
-    with tempfile.TemporaryDirectory(dir=args.out.parent) as folder:
+    with ExitStack() as resources, tempfile.TemporaryDirectory(dir=args.out.parent) as folder:
+        probe = None
+        if args.phases:
+            from phases import Probe
+            probe = resources.enter_context(Probe(int(state["Pid"]), q))
         path = (Path(folder).resolve() / "screen.ppm").as_posix()
 
         def sample():
@@ -218,7 +242,7 @@ def main():
         if content.score(reference) >= 0.4 or moved.score(reference) >= 0.4:
             raise RuntimeError("Indistinct Home Screen")
         warmup = trial(q, sample, args.icon, content, moved,
-                       lambda frame: bench.changed_fraction(reference, frame))
+                       lambda frame: bench.changed_fraction(reference, frame), probe)
         print("Warm-up", warmup, flush=True)
         if warmup["scroll_confirmed_s"] is None:
             raise RuntimeError("Calibration failed. Check icon location and app state.")
@@ -229,9 +253,9 @@ def main():
                         or bench.changed_fraction(reference, home) > 0.04):
                     raise RuntimeError("Home Screen changed before icon tap")
                 result = trial(q, sample, args.icon, content, moved,
-                               lambda frame: bench.changed_fraction(home, frame))
+                               lambda frame: bench.changed_fraction(home, frame), probe)
             rows.append(dict(mode="large_l3" if arm == "1" else "original", **result))
-            print(rows[-1], flush=True)
+            print({k: v for k, v in rows[-1].items() if k != "phases"}, flush=True)
             doc = dict(order=args.order, settle=args.settle, warmup=warmup, rows=rows, summary=summary(rows))
             args.out.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
             if result["content_s"] is None:

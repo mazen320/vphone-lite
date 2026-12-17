@@ -1,5 +1,6 @@
 """Read the test layer's QPC ring, keeping only aggregate timings."""
 import ctypes as c
+from contextlib import contextmanager
 import math
 import struct
 
@@ -17,7 +18,9 @@ def ticks():
     return result.value
 
 
-def snapshot(pid):
+@contextmanager
+def mapped_ring(pid):
+    """Keep a read-only mapping open across repeated measurements."""
     kernel = c.WinDLL("kernel32", use_last_error=True)
     kernel.OpenFileMappingW.argtypes = [c.c_ulong, c.c_int, c.c_wchar_p]
     kernel.OpenFileMappingW.restype = c.c_void_p
@@ -34,16 +37,25 @@ def snapshot(pid):
         if not view:
             raise c.WinError(c.get_last_error())
         try:
-            for _ in range(8):
-                before = c.string_at(view, HEADER.size)
-                buf = c.string_at(view, SIZE)
-                if before == buf[:HEADER.size] == c.string_at(view, HEADER.size):
-                    return buf
-            raise RuntimeError("Could not read consistent frame counters")
+            yield view
         finally:
             kernel.UnmapViewOfFile(view)
     finally:
         kernel.CloseHandle(handle)
+
+
+def read_ring(view):
+    for _ in range(8):
+        before = c.string_at(view, HEADER.size)
+        buf = c.string_at(view, SIZE)
+        if before == buf[:HEADER.size] == c.string_at(view, HEADER.size):
+            return buf
+    raise RuntimeError("Could not read consistent frame counters")
+
+
+def snapshot(pid):
+    with mapped_ring(pid) as view:
+        return read_ring(view)
 
 
 def header(data):
@@ -53,7 +65,8 @@ def header(data):
     return freq, count
 
 
-def summarize(data, initial, begin, end, clocked, leg_ms=500):
+def checked_calls(data, initial, begin, end):
+    """Select complete calls in a single stream, including short or idle phases."""
     freq, count = header(data)
     if initial < 0 or count < initial or count - initial >= CAPACITY or end <= begin:
         raise ValueError("Incomplete or overwritten frame trace")
@@ -71,6 +84,11 @@ def summarize(data, initial, begin, end, clocked, leg_ms=500):
                 or t1 < t0 or (rows and t0 < rows[-1][1])):
             raise ValueError("Expected one successful non-overlapping Vulkan presentation stream")
         rows.append((t0, t1, result))
+    return freq, version, rows
+
+
+def summarize(data, initial, begin, end, clocked, leg_ms=500):
+    freq, version, rows = checked_calls(data, initial, begin, end)
     if len(rows) < 2:
         raise ValueError("No usable presentation intervals")
 
