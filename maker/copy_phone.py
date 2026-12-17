@@ -50,13 +50,18 @@ def copy_phone(source, stage, model, version, sparse, *, disk_bytes=64*GIB, rese
         raise ValueError("Unexpected VM model or storage layout.")
     if "cfw" not in (source / ".create-state").read_text().splitlines():
         raise ValueError("The guest creation step has not finished.")
-    print("PROGRESS Checking the actual phone storage required.", flush=True)
-    # Compute a conservative budget using exactly the same write granularity as the copy.
-    allocated = sum(len(b) for b in blocks(disk) if b != ZERO) if sparse else disk_bytes
-    budget = allocated + sum(regular(source / n).st_size for n in names) + reserve
-    if shutil.disk_usage(stage).free < budget:
+    # If even a fully populated disk fits, count actual writes during the copy.
+    # On tighter drives count nonzero blocks first, before writing any phone data.
+    fixed = sum(regular(source / n).st_size for n in names) + reserve
+    free = shutil.disk_usage(stage).free
+    budget = fixed + disk_bytes
+    if sparse and free < budget:
+        print("PROGRESS Checking the space needed for nonzero disk blocks.", flush=True)
+        budget = fixed + sum(len(b) for b in blocks(disk) if b != ZERO)
+        free = shutil.disk_usage(stage).free
+    if free < budget:
         raise OSError(f"Free {(budget+GIB-1)//GIB} GiB on the destination drive and retry. The WSL phone is ready.")
-    print(f"PROGRESS Copying {allocated/GIB:.2f} GiB of disk data. Keeping the restore workspace in WSL.", flush=True)
+    print("PROGRESS Copying phone files. Keeping the restore workspace in WSL.", flush=True)
     checksums = {}
     for name in names:
         data = (source / name).read_bytes()
@@ -65,6 +70,7 @@ def copy_phone(source, stage, model, version, sparse, *, disk_bytes=64*GIB, rese
         checksums[name] = hashlib.sha256(data).hexdigest()
 
     digest = hashlib.sha256()
+    written = 0
     with target.open("r+b") as out:
         out.truncate(disk_bytes)
         for i, data in enumerate(blocks(disk)):
@@ -72,7 +78,7 @@ def copy_phone(source, stage, model, version, sparse, *, disk_bytes=64*GIB, rese
             if sparse and data == ZERO:
                 out.seek(len(data), os.SEEK_CUR)
             else:
-                out.write(data)
+                written += out.write(data)
             if (i + 1) % 8192 == 0:
                 print(f"PROGRESS Processed {(i+1)*CHUNK//GIB} GiB of the logical disk.", flush=True)
         if out.tell() != disk_bytes or disk.stat().st_mtime_ns != disk_stat.st_mtime_ns:
@@ -80,9 +86,10 @@ def copy_phone(source, stage, model, version, sparse, *, disk_bytes=64*GIB, rese
         out.flush()
         os.fsync(out.fileno())
     checksums["Disk.img"] = digest.hexdigest()
+    print(f"PROGRESS Wrote {written/GIB:.2f} GiB of disk data.", flush=True)
     with (stage / "vphone-lite.json").open("x", encoding="ascii") as out:
         json.dump({"model":model, "version":version, "logicalBytes":disk_bytes,
-                   "diskDataBytes":allocated, "initialSha256":checksums}, out, indent=2)
+                   "diskDataBytes":written, "initialSha256":checksums}, out, indent=2)
 
 
 if __name__ == "__main__":

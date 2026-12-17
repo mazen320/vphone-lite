@@ -32,10 +32,21 @@ The app checks for at least 16 GB of PC memory when detectable. A new build need
 
 The maker uses an isolated Ubuntu 26.04 WSL2 registration named `vphone-lite-make`. It checks the registration path and ID on reuse. It configures a dedicated Linux user with passwordless sudo inside that builder, downloads tools and firmware, then stops that distribution. It never unregisters it. WSL2 distributions share a kernel, and conflicting USB helpers elsewhere could still interfere. The maker does not stop processes in other distributions or drop system caches. Keep the builder private. It retains the downloads and a local workspace for retries.
 
-The Windows folder contains the guest disk, firmware configuration, device identity, boot ROMs, display settings and first-boot markers. The WSL restore tree and build logs stay out of that folder. The maker skips all-zero 1 MiB disk blocks on sparse NTFS and hashes every byte on both sides before publishing. Full verification adds work. The `vphone-lite.json` checksums describe the initial copy only. Booting the guest changes its files.
+The Windows folder contains the guest disk, firmware configuration, device identity, boot ROMs, display settings and first-boot markers. The WSL restore tree and build logs stay out of that folder. The maker skips all-zero 1 MiB disk blocks on sparse NTFS and hashes every byte on both sides before publishing. When the destination can hold even a fully populated disk, the accompanying files and the reserve, the maker skips the preliminary disk scan. On a tighter sparse drive it first counts blocks containing data and checks free space again. Full verification adds work. The `vphone-lite.json` checksums describe the initial copy only. Booting the guest changes its files.
 
 ## Developer checks
 
 Run `python -B maker/test_copy_phone.py -v` from the repository root with Python 3.9 or newer. The Windows-only cases use Windows PowerShell. No test invokes WSL or uses Apple files.
+
+### Synthetic transfer check
+
+Run `python -B maker/test_copy_phone.py CompactCopyTests.test_sparse_io_budget -v` to reproduce these logical byte counts. The 8 MiB test file contains a few nonzero bytes at offsets 0 and 5 MiB. The test simulates destination free space with no reserve. Both paths check the SHA-256 digest and byte equality.
+
+| Simulated free space | Lite source bytes read | Lite disk bytes written | Modeled upstream 4 MiB block writes |
+| --- | --- | --- | --- |
+| 4 MiB | 16 MiB | 2 MiB | 8 MiB |
+| 16 MiB | 8 MiB | 2 MiB | 8 MiB |
+
+The last column applies the [upstream sparse-copy rule](https://github.com/atomsprout/vphone-windows/blob/v0.5.43/app/vphone-make.ps1#L536-L541) to the fixture. The source counts exclude destination verification. This example deliberately separates small writes across two blocks. Real disk layouts, physical allocation and transfer times can differ substantially.
 
 The maker adapts [vphone-windows 0.5.43](https://github.com/atomsprout/vphone-windows/blob/v0.5.43/app/vphone-make.ps1) under the [upstream MIT license](LICENSE.upstream). Do not publish the resulting phone folder, registration or firmware cache.

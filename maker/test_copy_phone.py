@@ -1,4 +1,5 @@
 """Synthetic fixture tests. No WSL, firmware or installed emulator required."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -6,8 +7,10 @@ import plistlib
 import shutil
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
-from copy_phone import CHUNK, REQUIRED, copy_phone
+from unittest.mock import patch
+from copy_phone import CHUNK, REQUIRED, blocks, copy_phone
 
 
 class CompactCopyTests(unittest.TestCase):
@@ -58,6 +61,44 @@ class CompactCopyTests(unittest.TestCase):
         meta = json.loads((self.stage / "vphone-lite.json").read_text())
         self.assertEqual(meta["diskDataBytes"], 2*CHUNK)
         self.assertEqual((self.stage / "Disk.img").read_bytes(), (self.src / "Disk.img").read_bytes())
+
+    def test_sparse_io_budget(self):
+        # Two partial 4 MiB ranges, each containing a single nonzero 1 MiB block.
+        # Model the upstream sparse write policy, without invoking dd or WSL.
+        original = (self.src / "Disk.img").read_bytes()
+        stride = 4*CHUNK
+        upstream = sum(stride for i in range(0, len(original), stride)
+                       if original[i:i+stride] != bytes(stride))
+        self.assertEqual(upstream, 8*CHUNK)
+        for free, expected_reads in [(4*CHUNK, 16*CHUNK), (16*CHUNK, 8*CHUNK)]:
+            with self.subTest(free=free):
+                self.stage = self.root / str(free)
+                self.stage.mkdir()
+                (self.stage / "Disk.img").touch()
+                read = 0
+                def counted(path):
+                    nonlocal read
+                    for data in blocks(path):
+                        read += len(data)
+                        yield data
+
+                with patch("copy_phone.shutil.disk_usage") as usage, patch("copy_phone.blocks", counted):
+                    usage.return_value.free = free
+                    self.copy()
+                info = json.loads((self.stage / "vphone-lite.json").read_text())
+                self.assertEqual(read, expected_reads)
+                self.assertEqual(info["diskDataBytes"], 2*CHUNK)
+                self.assertEqual(info["initialSha256"]["Disk.img"], hashlib.sha256(original).hexdigest())
+                self.assertEqual((self.stage / "Disk.img").read_bytes(), original)
+                print(f"Synthetic disk only: free {free//CHUNK} MiB, source read {read//CHUNK} MiB, "
+                      f"writes {info['diskDataBytes']//CHUNK} MiB, modeled 4 MiB block writes {upstream//CHUNK} MiB.", flush=True)
+
+    def test_sparse_space_rechecked_after_scan(self):
+        with patch("copy_phone.shutil.disk_usage") as usage:
+            usage.side_effect = [SimpleNamespace(free=4*CHUNK), SimpleNamespace(free=CHUNK)]
+            with self.assertRaises(OSError):
+                self.copy()
+        self.assertEqual((self.stage / "Disk.img").stat().st_size, 0)
 
     def test_dense_fallback(self):
         self.copy(False)
