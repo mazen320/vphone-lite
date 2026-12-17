@@ -2,7 +2,7 @@
 
 A smaller Windows launcher for [vphone-windows](https://github.com/atomsprout/vphone-windows). Check your PC, open an existing virtual phone, or set up a new one with a guided installer.
 
-**[Download for Windows x64](https://github.com/mazen320/vphone-lite/releases/download/v0.2.0-preview.2/vphone-lite-windows-x64.zip)** · [Release notes and SHA-256](https://github.com/mazen320/vphone-lite/releases/tag/v0.2.0-preview.2) · [Windows tests](https://github.com/mazen320/vphone-lite/actions/workflows/windows.yml)
+**[Download for Windows x64](https://github.com/mazen320/vphone-lite/releases/download/v0.2.0-preview.3/vphone-lite-windows-x64.zip)** · [Release notes and SHA-256](https://github.com/mazen320/vphone-lite/releases/tag/v0.2.0-preview.3) · [Windows tests](https://github.com/mazen320/vphone-lite/actions/workflows/windows.yml)
 
 ![The vphone lite start screen has options to create a phone, open an existing folder or check this PC](assets/welcome.png)
 
@@ -22,7 +22,7 @@ Start with **Memory profile → Automatic**. Lite checks free RAM and Windows co
 
 If Windows starts paging or memory is tight, shut down the phone and try **4 GiB phone · 2 GiB cache (test)**. It sets both guest memory and the graphics memory backend to 4 GiB for this launch. These share one allocation. Some apps may reload sooner. A small cache can also cause pauses as translations are rebuilt. Return to Automatic after shutdown if an app struggles. Shut down from the phone window before restarting Windows.
 
-The memory warning is advisory. It appears when available RAM or Windows commit headroom falls below the planning estimate of 13.5 GiB for the usual phone or 9.5 GiB for the smaller one. Each estimate allows for guest memory, 2 GiB of translated code, up to 1.5 GiB of block records and a 2 GiB margin. Actual usage varies. This experimental profile still needs testing on physical 16 GB PCs.
+The memory warning is advisory. It appears when available RAM or Windows commit headroom falls below the planning estimate of 13.5 GiB for the usual phone or 9.5 GiB for the smaller one. Each estimate allows for guest memory, 2 GiB of translated code, up to 1.5 GiB of block records and a 2 GiB margin. Actual usage varies. [The first iOS trials](tests/phone/MEMORY.md) ran on a 64 GB PC. This experimental profile still needs testing on physical 16 GB PCs.
 
 ### Smoother scrolling and app switching
 
@@ -69,9 +69,10 @@ See the [performance roadmap](ROADMAP.md) for the launch, frame pacing and 16 GB
 
 The public ZIP uses the verified upstream emulator. [Build a native preview](native/README.md) to test the ARM64 translator and renderer changes individually. [Windows native checks](https://github.com/mazen320/vphone-lite/actions/workflows/native.yml) build both versions against the same source revisions.
 
-| Experiment | What the isolated test measured |
+| Experiment | What the test measured |
 | --- | --- |
 | [Compact translation records](tests/tcg/README.md#translation-record-memory) | 64.25 MiB committed instead of 80.25 MiB for 262,155 blocks. The effect on speed varied with cache size. Available in native test builds. |
+| [Indirect call cache](tests/phone/MEMORY.md) | On a four-core limit, 16 measured iOS launches across two boot pairs gave a 16.2% lower paired time with the cache enabled. Long frame gaps persisted. This experiment uses the same native build for both controls and trials. |
 | [ARM64 conditional branches](tests/tcg/README.md) | 17.5% less elapsed time on a branch-heavy loop and 3.2% more on a mixed workload. Every run checks memory, condition flags and exception state. |
 | [Vulkan pipeline retention](tests/graphics/README.md) | 24.6% less time revisiting 384 states in an offscreen test. A smaller 128-state workload was slower. |
 | [Shader metadata cache](tests/graphics/README.md) | 78.8% less time in a separate 384-state comparison that held pipeline retention at 512. Matching pixel checksums passed. |

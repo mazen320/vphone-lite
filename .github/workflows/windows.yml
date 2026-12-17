@@ -29,6 +29,10 @@ jobs:
           python -B tests/phone/test_measure.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/phone/test_presents.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tests/phone/test_compare.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tests/phone/test_tap.py -v
       - name: Build the test-only Vulkan timing layer
         shell: pwsh
         run: |

@@ -1,0 +1,111 @@
+{
+  "order": "00",
+  "clocked": true,
+  "position": "inset",
+  "leg_ms": 500,
+  "seconds": 12,
+  "settle": 130,
+  "warmup": {
+    "launch": [
+      {
+        "app": "com.apple.Preferences",
+        "terminate_error": false,
+        "appeared": 7.37,
+        "settled": 7.47,
+        "cpu_s": 26.7344
+      },
+      {
+        "app": "com.apple.mobilecal",
+        "terminate_error": false,
+        "appeared": 6.76,
+        "settled": 6.99,
+        "cpu_s": 25.5781
+      }
+    ],
+    "scroll": {
+      "input_events": 900,
+      "skipped_targets": 0,
+      "presents": {
+        "layer_version": 2,
+        "calls": 477,
+        "at_least_50ms": 70,
+        "first_ms": 9.773,
+        "tail_ms": 5.111,
+        "interval_ms": {
+          "p95": 92.631,
+          "p99": 107.501
+        }
+      }
+    }
+  },
+  "rows": [
+    {
+      "mode": "original",
+      "launch": [
+        {
+          "app": "com.apple.Preferences",
+          "terminate_error": false,
+          "appeared": 4.4,
+          "settled": 4.62,
+          "cpu_s": 16.875
+        },
+        {
+          "app": "com.apple.mobilecal",
+          "terminate_error": false,
+          "appeared": 4.3,
+          "settled": 4.6,
+          "cpu_s": 16.8594
+        }
+      ],
+      "scroll": {
+        "input_events": 900,
+        "skipped_targets": 0,
+        "presents": {
+          "layer_version": 2,
+          "calls": 535,
+          "at_least_50ms": 55,
+          "first_ms": 55.638,
+          "tail_ms": 12.235,
+          "interval_ms": {
+            "p95": 85.86,
+            "p99": 97.723
+          }
+        }
+      }
+    },
+    {
+      "mode": "original",
+      "launch": [
+        {
+          "app": "com.apple.Preferences",
+          "terminate_error": false,
+          "appeared": 4.47,
+          "settled": 4.71,
+          "cpu_s": 16.8906
+        },
+        {
+          "app": "com.apple.mobilecal",
+          "terminate_error": false,
+          "appeared": 4.07,
+          "settled": 4.42,
+          "cpu_s": 15.2656
+        }
+      ],
+      "scroll": {
+        "input_events": 900,
+        "skipped_targets": 0,
+        "presents": {
+          "layer_version": 2,
+          "calls": 509,
+          "at_least_50ms": 71,
+          "first_ms": 6.578,
+          "tail_ms": 46.019,
+          "interval_ms": {
+            "p95": 80.755,
+            "p99": 97.807
+          }
+        }
+      }
+    }
+  ]
+}

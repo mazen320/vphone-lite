@@ -1,5 +1,7 @@
 # iOS on one Windows PC
 
+See also the [4 GiB guest and indirect call cache trials](MEMORY.md), including the Windows peak working set for each boot.
+
 17 December 2026 · Windows 11 x64 · Ryzen 9 9950X3D · 64 GB installed · RTX 3080 · driver 32.0.16.2124 · 144 Hz desktop · iPhone 16 · iOS 27.0.1 · vphone-windows 0.5.50
 
 **For this processor, try the 96 MiB L3 group first.** Both scheduling comparisons favored it on median launch time and scrolling. One individual drag had a longer stall and one Notes appearance went undetected in the first comparison. Lite preselects this group only on the tested processor model after checking topology. The native experiments still need more evidence.

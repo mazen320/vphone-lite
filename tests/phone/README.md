@@ -31,6 +31,40 @@ Two additional research modes require a test PC with two unequal cache groups, e
 
 Optional `REIMS_VGPU_WORK_COUNTS=1` can quantify work such as shader-cache reads. Collect those diagnostics separately. Enabling counters can change timing.
 
+## Compare separate boots
+
+For a side-by-side test, run the same measurement on each boot with `--order 00 --apps 2 --settle 130 --warmup --clocked --position inset --seconds 12 --frames`. Use the [development layer](../frames/README.md). Increase the number of zeros for longer runs. Use one PC and hold the phone state, CPU mask, guest CPU count, graphics, workload and background load as steady as possible. Change one setting at a time. Record the actual configuration separately. The reports alone cannot verify it.
+
+Run this offline example on any PC from the repository root. It uses [four reduced reports](MEMORY.md). Replace each pair with your own control and candidate JSON files to analyze a different configuration. Keep the control first in each argument even when the candidate booted first.
+
+```powershell
+python -B tests/phone/test_compare.py -v
+python -B tests/phone/compare.py --pair tests/phone/results/dispatch-off.json tests/phone/results/dispatch-on.json --pair tests/phone/results/dispatch-off2.json tests/phone/results/dispatch-on2.json
+```
+
+The tool checks the round count, timing layer, gesture, settling period, app order and warm-up policy. It requires an all-zero order so the harness leaves processor placement unchanged. Warm-up rounds are excluded. The two columns for each app pool all detected appearances in each arm. For the paired statistic, divide the candidate median for a given app and boot by its control median, then take the median across the resulting ratios. A ratio of 0.70 means 30% less time. A failed termination, missed appearance or zero control median excludes that app and pair from the ratio. Check exclusions and failure counts before interpreting any change.
+
+Frame percentiles are means of per-drag percentiles. Long gaps per minute use the scheduled drag duration, excluding the rest between gestures. Inspect missed input targets and the first and last partial intervals separately. The output contains aggregate numbers and fixed labels. Keep your source reports private until reviewed.
+
+## Home Screen tap test
+
+Use a dedicated unlocked test phone. Verify the center of the **Settings** icon on its first Home Screen. Supply that location as two fractions from 0 to 1, measured from the left edge and the top edge of the guest image. The tool taps the supplied location and drags within Settings. Keep other apps and alerts off the screen. Save your work before testing. The example prompts for your icon location to avoid assuming a particular layout.
+
+```powershell
+$x = Read-Host 'Settings icon center X divided by guest width'
+$y = Read-Host 'Settings icon center Y divided by guest height'
+python -B tests/phone/test_tap.py -v
+python -B tests/phone/tap.py --checkout .build/vphone-windows --vm 'F:\TestPhone' --icon $x $y --out .build/tap.json --settle 130 --order 00000
+```
+
+The test opens Settings through the phone service and records a reference for the top of the list in memory. It checks for stable high-contrast details, returns Home and terminates Settings. A separate warm-up verifies that a tap opens the expected screen and that the test gesture works. The measured rounds also return Home and terminate the app before every tap. A changed Home Screen or icon stops the run. A zero keeps normal scheduling and a one temporarily selects the larger eligible L3 group. All timings start at the first touch command.
+
+- **change_s** measures the first sample in which more than 30% of pixels differ from Home. A transition can satisfy this test.
+- **content_s** measures the first sample matching at least 80% of the reference's high-contrast details. This checks for recognizable Settings content. The calibration assumes a stable Settings list and appearance. A different layout, alert or animation can affect detection.
+- **scroll_confirmed_s** measures total time from the icon press until a sample confirms upward motion after one drag. The original match must fall below 40%. At least half the high-contrast points in the lower part of the list must appear at a common upward offset of roughly 8% to 50% of the screen height, with one grid row of tolerance. It includes the scripted 400 ms movement, 350 ms hold, release and communication overhead. This is a completed interaction. It cannot measure the earliest instant at which iOS could accept input.
+
+The test holds the icon for 100 ms and samples at most once every 75 ms while looking for content. The screen capture itself costs time. It samples every eighth pixel along both axes, writes temporary local screen data during the run and retains only timing summaries in the report. It counts missed checks separately. An unrecognized Settings launch stops further taps. Verify that all requested rounds finished and inspect the misses before comparing the medians.
+
 ## Comparing storage
 
 The harness reads QMP `query-blockstats` around each launch and drag. The `io` field contains byte counts, operation counts and accumulated request times across guest-facing block devices. Backing layers are excluded to avoid double-counting. The counters include background guest traffic. Overlapping operations can add up to more time than elapsed. They do not capture all host I/O, Windows paging or physical drive latency.

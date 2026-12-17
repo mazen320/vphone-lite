@@ -6,6 +6,8 @@ On 17 December 2026 we created an iPhone 16 with iOS 27.0.1 on one Windows 11 PC
 
 The verified NTFS phone used 17,500,733,440 allocated bytes before first boot. The guest reported setup and migration complete in 686 seconds. We confirmed the Home Screen and Settings, launched apps, sent touch input, shut down normally and restarted this phone repeatedly. [Measurements and caveats](tests/phone/RESULTS.md) cover the official engine, experimental builds and a CPU-constrained run. A lower core count on this PC cannot establish compatibility on a separate 16 GB laptop.
 
+The [4 GiB test](tests/phone/MEMORY.md) includes actual iOS resident memory observations. The [comparison tool](tests/phone/README.md#compare-separate-boots) runs offline on the published data. Use the [icon tap test](tests/phone/README.md#home-screen-tap-test) for Settings content and gesture confirmation.
+
 ## Automated checks
 
 Run `.\build.ps1 -Test` in Windows PowerShell on an x64 development PC. For the real extractor test add `-Installer` and the path to the pinned v0.5.50 installer. The local test treats the installer as data. It never creates a WSL distribution.

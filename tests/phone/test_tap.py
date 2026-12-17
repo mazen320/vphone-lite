@@ -1,0 +1,116 @@
+import unittest
+from unittest.mock import patch
+
+import tap
+
+
+def frame(top=30):
+    # Synthetic high-contrast list icons, bottom of each item has another color.
+    pixels = bytearray([250] * (109 * 234))
+    for row in range(5):
+        for y in range(top + row * 25, top + row * 25 + 15):
+            for x in range(8, 98, 5):
+                pixels[109*y + x] = 40 + row * 35
+    return 866, 1865, (pixels,) * 3
+
+
+class TapTest(unittest.TestCase):
+    def test_distinct_content(self):
+        a = frame(50)
+        ref = tap.Pattern(a)
+        self.assertEqual(ref.score(a), 1)
+        self.assertLess(ref.score(frame(25)), 0.4)
+        blank = (866, 1865, (bytes([255]) * (109*234),) * 3)
+        self.assertEqual(ref.score(blank), 0)
+        with self.assertRaises(ValueError):
+            tap.Pattern(blank)
+        with self.assertRaises(ValueError):
+            ref.score((860, 1865, a[2]))
+
+    def test_flat_black_cannot_match_text(self):
+        mono = bytes(0 if p < 240 else 255 for p in frame()[2][0])
+        ref = tap.Pattern((866, 1865, (mono,) * 3))
+        self.assertEqual(ref.score((866, 1865, (bytes(len(mono)),) * 3)), 0)
+
+    def test_scroll_direction_and_distance(self):
+        first = frame(50)
+        moved = tap.ScrolledList(tap.Pattern(first))
+        self.assertEqual(moved.score(first), 0)
+        self.assertEqual(moved.score(frame(25)), 1)
+        self.assertEqual(moved.score(frame(12)), 1)
+        # Repeated shapes can partly overlap even when moving the wrong way.
+        self.assertLess(moved.score(frame(70)), 0.1)
+        self.assertEqual(moved.score((866, 1865, (bytes(109*234),) * 3)), 0)
+
+    def test_icon_changes_inside_otherwise_unchanged_screen(self):
+        original = frame()
+        self.assertTrue(tap.same_icon(original, original, (.5, .5)))
+        altered = bytearray(original[2][0])
+        for y in range(111, 123):
+            altered[y*109+48:y*109+61] = bytes(13)
+        swapped = (866, 1865, (altered,) * 3)
+        self.assertTrue(tap.same_icon(original, swapped, (.2, .2)))
+        self.assertFalse(tap.same_icon(original, swapped, (.5, .5)))
+        self.assertFalse(tap.same_icon(original, swapped, (.001, .99)))
+
+    def test_delayed_content_and_timeout(self):
+        clock = [0]
+        target = tap.Pattern(frame(50))
+        def pause(t):
+            clock[0] += t
+        def sample():
+            pause(0.020)
+            return frame(25 if clock[0] < 0.15 else 50)
+        result = tap.wait_match(sample, target, 0.8, 1, now=lambda: clock[0], sleep=pause)
+        self.assertAlmostEqual(result, 0.17)
+        self.assertIsNone(tap.wait_match(sample, target, 0.8, 0.01, now=lambda: clock[0], sleep=pause))
+
+    def test_first_change_distinct_from_content(self):
+        class Q:
+            def touch(self, x, y, down):
+                pass
+
+        def matching(sample, pattern, threshold, timeout, *, observe=None):
+            if observe is None:
+                return 12.5
+            for value, delay in [(0.30, .1), (.31, .3), (.4, .5)]:
+                observe(value, 10 + delay)
+            return 11.5
+
+        with patch.object(tap, "wait_match", side_effect=matching), patch.object(tap, "swipe"), \
+                patch.object(tap.time, "monotonic", return_value=10):
+            result = tap.trial(Q(), None, (.2, .3), None, None, lambda v: v)
+        self.assertEqual(result, dict(change_s=0.3, content_s=1.5, scroll_confirmed_s=2.5))
+
+    def test_release_after_error(self):
+        calls = []
+        class Q:
+            def touch(self, x, y, down=None):
+                calls.append(down)
+                if down is None:
+                    raise RuntimeError
+        with self.assertRaises(RuntimeError):
+            tap.swipe(Q(), sleep=lambda _: None)
+        self.assertEqual(calls, [True, None, False])
+
+    def test_no_drag_on_unknown_content(self):
+        with patch.object(tap, "wait_match", return_value=None), patch.object(tap, "swipe") as swipe:
+            class Q:
+                def touch(self, x, y, down):
+                    pass
+            result = tap.trial(Q(), None, (.2, .3), None, None)
+            swipe.assert_not_called()
+            self.assertIsNone(result["content_s"])
+            self.assertIsNone(result["scroll_confirmed_s"])
+
+    def test_count_missed_input(self):
+        data = [dict(mode="original", change_s=t, content_s=t, scroll_confirmed_s=s)
+                for t, s in [(2, None), (4, 5), (None, None)]]
+        out = tap.summary(data)["original"]
+        self.assertEqual(out, dict(attempts=3, change_s=3, change_s_missing=1,
+                                   content_s=3, content_s_missing=1,
+                                   scroll_confirmed_s=5, scroll_confirmed_s_missing=2))
+
+
+if __name__ == "__main__":
+    unittest.main()
