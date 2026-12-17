@@ -9,6 +9,8 @@ using System.Windows.Media;
 
 namespace Lite {
     internal sealed partial class Launcher {
+        const string MemoryAdvice="Memory is tight. Closing unused apps may help.";
+
         static ComboBox Select(string name,string[] items,int value) {
             var box=new ComboBox {ItemsSource=items,SelectedIndex=value,MinHeight=36,Padding=new Thickness(10,6,10,6),
                 Background=Brushes.White,Foreground=B(Ink),VerticalContentAlignment=VerticalAlignment.Center};
@@ -135,18 +137,27 @@ namespace Lite {
             if(watch!=page)return;
             ShowReady(path,pc,n);
         }
+        ComboBox LaunchChoice(string name,string[] items,int selected,int space) {
+            var row=Add(new DockPanel(),space);
+            var label=T(name,13,Gray,true);
+            label.Width=120; label.VerticalAlignment=VerticalAlignment.Center;
+            row.Children.Add(label);
+            var box=Select(name,items,selected);
+            row.Children.Add(box);
+            return box;
+        }
         internal void ShowReady(string path,PcInfo pc,long bytes) {
             Header("PHONE FOLDER","Ready to launch",path,Home);
             Space(6);
             KV("Phone","8 GiB RAM"+(pc.InheritedGuestLimit>0?"   ·   "+pc.InheritedGuestLimit+" CPUs":"")+
                 (bytes<0?"":String.Format("   ·   {0:0.0} GiB on disk",bytes/1073741824.0)));
             KV("Graphics",pc.Gpu);
-            Add(T("Translation cache",13,Gray,true),16);
-            var profile=Add(Select("Translation cache",new []{
-                "Automatic   ·   Up to "+pc.CacheMiB/1024+" GiB for this session",
-                "Low memory   ·   2 GiB","Original   ·   Let vphone choose"},mode),6);
+            var profile=LaunchChoice("Translation cache",new []{
+                "Automatic   ·   Up to "+pc.CacheMiB/1024+" GiB",
+                "Low memory   ·   2 GiB","Original   ·   Let vphone choose"},mode,14);
             profile.SelectionChanged+=(s,e)=>mode=profile.SelectedIndex;
-            CheckBox branch=null, locality=null;
+            CheckBox locality=null;
+            ComboBox cpu=null;
             if(pc.LargeCacheMask!=0) {
                 localCpu=graphics!=2 && (cpuChoice ?? Checks.PreferLargeCache(pc));
                 locality=Add(new CheckBox{Content=pc.LocalGuestLimit==6?
@@ -157,35 +168,43 @@ namespace Lite {
                 locality.Click+=(s,e)=>cpuChoice=localCpu=locality.IsChecked==true;
             } else localCpu=false;
             if(rt.HasNative){
-                branch=Add(new CheckBox{Content="Try experimental ARM branch optimization",IsChecked=branches,IsEnabled=graphics!=2},10);
-                branch.Click+=(s,e)=>branches=branch.IsChecked==true;
+                cpu=LaunchChoice("CPU translator",new []{
+                    "Original   ·   vphone-windows",
+                    "Compact   ·   Saves memory",
+                    "Compact   ·   Test ARM branches"},(int)translator,10);
+                cpu.ToolTip="Compact uses smaller records for translated code. Both compact options are experimental.";
+                cpu.IsEnabled=graphics!=2;
             } else Add(T("A smaller cache saves memory and can slow app switching.",13,Gray),7);
-            Add(T("Graphics mode",13,Gray,true),14);
-            var renderer=Add(Select("Graphics mode",new []{
+            var renderer=LaunchChoice("Graphics mode",new []{
                 "Standard   ·   Device defaults",
-                "Extended cache   ·   Try for repeated stutters",
-                "Safe graphics   ·   Driver compatibility"},graphics),6);
-            string[] tips={
-                "Uses the renderer’s standard cache and driver checks.",
-                rt.HasNative?"Tries a larger pipeline and shader cache. Uses extra memory.":"Keeps up to 512 released pipelines for reuse. Uses more memory.",
-                "Uses memory copies and disables selected graphics features. This can reduce speed."};
-            var hint=Add(T(tips[graphics],13,Gray),6);
+                "Extended cache   ·   Reuse more",
+                "Safe graphics   ·   Compatibility"},graphics,10);
+            Func<string> tip=()=>graphics==2?"Uses the original translator and compatibility settings. This can reduce speed.":
+                graphics==0?"Uses the renderer’s standard cache and driver checks.":
+                translator!=Translator.Original?"Tries a larger pipeline and shader cache. Uses extra memory.":
+                "Keeps up to 512 released pipelines for reuse. Uses more memory.";
+            var hint=Add(T(tip(),13,Gray),6);
+            if(cpu!=null)cpu.SelectionChanged+=(s,e)=>{
+                if(cpu.SelectedIndex<0)return;
+                translator=(Translator)cpu.SelectedIndex;
+                hint.Text=tip();
+            };
             renderer.SelectionChanged+=(s,e)=>{
                 if(renderer.SelectedIndex<0)return;
                 graphics=renderer.SelectedIndex;
-                hint.Text=tips[graphics];
+                hint.Text=tip();
                 if(locality!=null) {
                     locality.IsEnabled=graphics!=2;
                     locality.IsChecked=localCpu=graphics!=2 && (cpuChoice ?? Checks.PreferLargeCache(pc));
                 }
-                if(branch!=null) {
-                    branch.IsEnabled=graphics!=2;
-                    if(graphics==2)branch.IsChecked=branches=false;
+                if(cpu!=null) {
+                    cpu.IsEnabled=graphics!=2;
+                    if(graphics==2)cpu.SelectedIndex=0;
                 }
             };
             var check=Add(new CheckBox{Content="Show frame rates in this launcher",IsChecked=statistics,VerticalContentAlignment=VerticalAlignment.Center},14);
             check.Click+=(s,e)=>statistics=check.IsChecked==true;
-            if(pc.CommitFreeMiB>=0 && pc.CommitFreeMiB<12288) Banner("Memory is tight. Close other applications before launching.",true);
+            if(Checks.MemoryTight(pc)) Banner(MemoryAdvice,true);
             Add(Btn(rt.Installed?"Launch phone":"Download runtime (78.4 MiB) and launch",()=>Operate("launch",path,mode==2?0:mode==1?2048:pc.CacheMiB),true),16);
         }
     }

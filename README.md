@@ -20,6 +20,8 @@ Shut down the phone before backing it up. Open **Open a phone folder** and selec
 
 Leave the translation cache on **Automatic**. Lite checks free RAM and Windows commit headroom again just before launch. It picks a 2–8 GiB cache in 1 GiB steps up to the amount shown. **Low memory** selects 2 GiB. **Original** passes control back to vphone-windows. A small cache can cause pauses as translations are rebuilt. Shut down from the phone window before restarting Windows.
 
+If Lite warns about memory, close unused applications first. The warning appears when either available RAM or Windows commit headroom falls below the 13.5 GiB estimate for the smallest configuration. You can still launch. The estimate includes 8 GiB for iOS, 2 GiB of translated code, up to 1.5 GiB of block records and 2 GiB of margin.
+
 ### Smoother scrolling and app switching
 
 Start with **Standard** graphics. Turn on **Show frame rates in this launcher** to see how often iOS updates its display, how often Windows presents a frame and the longest gap in the last interval. A still screen can show zero. Wait a few minutes after first boot for indexing to settle before comparing modes.
@@ -65,6 +67,7 @@ The public ZIP uses the verified upstream emulator. [Build a native preview](nat
 
 | Experiment | What the isolated test measured |
 | --- | --- |
+| [Compact translation records](tests/tcg/README.md#translation-record-memory) | 64.25 MiB committed instead of 80.25 MiB for 262,155 blocks. The effect on speed varied with cache size. Available in native test builds. |
 | [ARM64 conditional branches](tests/tcg/README.md) | 17.5% less elapsed time on a branch-heavy loop and 3.2% more on a mixed workload. Every run checks memory, condition flags and exception state. |
 | [Vulkan pipeline retention](tests/graphics/README.md) | 24.6% less time revisiting 384 states in an offscreen test. A smaller 128-state workload was slower. |
 | [Shader metadata cache](tests/graphics/README.md) | 78.8% less time in a separate 384-state comparison that held pipeline retention at 512. Matching pixel checksums passed. |

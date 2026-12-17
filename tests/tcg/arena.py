@@ -1,0 +1,125 @@
+"""Compare actual Windows commits for the same count of distinct translated blocks."""
+import argparse
+import ctypes as c
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+
+from bench import BASE, CPU, START
+from records import CHUNK, arena_totals, reservations
+
+COUNT = 262144
+
+
+def program():
+    # Walk backward so forward-jump folding cannot combine the blocks.
+    # Every add executes once. The first block in memory returns to the caller.
+    words = [0xd2800000, 0, 0xd2a1201d]  # mov x0,#0 ; bl last ; mov x29,#0x09000000
+    for shift in range(0, 32, 8):
+        words += [0x5300001c | shift << 16 | (shift + 7) << 10, 0xb90003bc]
+    words += [0xd503207f, 0x17ffffff, 0xd65f03c0]  # wfi ; b idle ; ret
+    words[1] = 0x94000000 | (len(words) + (COUNT - 1) * 2 - 1)
+    # add w0,w0,#1 ; b ret (first) or b previous_add (remaining)
+    return (struct.pack(f"<{len(words)}I", *words) + struct.pack("<II", 0x11000400, 0x17fffffe)
+            + struct.pack("<II", 0x11000400, 0x17fffffd) * (COUNT - 1))
+
+
+def jit_info(child):
+    # Finish capability negotiation before sending another command. Pipelining
+    # here can lose input when the Windows monitor changes protocol state.
+    watchdog = threading.Timer(30, child.kill)
+    watchdog.start()
+    try:
+        if "QMP" not in json.loads(child.stdout.readline()):
+            raise RuntimeError("Missing QMP greeting")
+        for i, cmd in enumerate([{"execute": "qmp_capabilities"},
+                                 {"execute": "human-monitor-command",
+                                  "arguments": {"command-line": "info jit"}}]):
+            child.stdin.write(json.dumps(dict(cmd, id=i)).encode() + b"\n")
+            child.stdin.flush()
+            while True:
+                reply = json.loads(child.stdout.readline())
+                if "event" not in reply:
+                    break
+            if reply.get("id") != i or "return" not in reply:
+                raise RuntimeError(f"QMP query failed: {reply}")
+        child.stdin.write(b'{"execute":"quit"}\n')
+        child.stdin.flush()
+        _, err = child.communicate(timeout=10)
+        return reply["return"], err
+    finally:
+        watchdog.cancel()
+        watchdog.join()
+
+
+def run(exe, cache):
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("VPHONE_", "QEMU_"))}
+    env.update(BASE, VPHONE_TB_ARENA="1")
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "program.bin").write_bytes(program())
+        args = [str(exe), "-M", "virt", "-accel", f"tcg,tb-size={cache},thread=multi",
+                "-cpu", CPU, "-m", "64M", "-smp", "1", "-nodefaults", "-display", "none",
+                "-monitor", "none", "-nic", "none", "-serial", "file:result.bin", "-qmp", "stdio",
+                "-device", f"loader,file=program.bin,addr={START:#x},cpu-num=0,force-raw=on"]
+        with subprocess.Popen(args, env=env, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW) as child:
+            try:
+                end = time.monotonic() + 90
+                while True:
+                    if child.poll() is not None:
+                        raise RuntimeError(f"QEMU exited early {child.returncode}: {child.stderr.read()[:400]!r}")
+                    if time.monotonic() > end:
+                        raise TimeoutError("Timed out waiting for ARM checksum")
+                    try:
+                        if len((folder / "result.bin").read_bytes()) >= 4:
+                            break
+                    except FileNotFoundError:
+                        pass
+                    time.sleep(0.05)
+                regions = reservations(child.pid)
+                info, err = jit_info(child)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+        if child.returncode or (folder / "result.bin").read_bytes() != struct.pack("<I", COUNT):
+            raise RuntimeError(f"QEMU exit {child.returncode} or checksum mismatch, stderr {err[:400]!r}")
+    used, capacity = map(int, re.search(r"^gen code size\s+(\d+)/(\d+)", info, re.M).groups())
+    blocks = int(re.search(r"^TB count\s+(\d+)", info, re.M)[1])
+    flushes = int(re.search(r"^TB flush count\s+(\d+)", info, re.M)[1])
+    if not COUNT <= blocks < COUNT + 100 or flushes:
+        raise RuntimeError(f"Unexpected JIT statistics: {blocks} records, {flushes} clears")
+    return dict(blocks=blocks, code=used, capacity=capacity, **arena_totals(capacity, regions))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("reference", type=Path)
+    p.add_argument("candidate", type=Path)
+    p.add_argument("--cache", choices=[256, 3072], default=256, type=int)
+    args = p.parse_args()
+    if os.name != "nt" or c.sizeof(c.c_void_p) != 8:
+        p.error("This test requires Windows x64 and a 64-bit Python.")
+    rows = []
+    for label, path, stride in [("reference", args.reference, 320), ("candidate", args.candidate, 256)]:
+        data = run(path.resolve(strict=True), args.cache)
+        print(label, data)
+        blocks_per_chunk = CHUNK // stride
+        expected = (data["blocks"] + blocks_per_chunk - 1) // blocks_per_chunk * CHUNK
+        if data["committed"] != expected:
+            raise RuntimeError(f"Expected {expected} committed bytes with {stride}-byte records")
+        rows.append(data)
+    if rows[0]["blocks"] != rows[1]["blocks"] or rows[0]["capacity"] != rows[1]["capacity"]:
+        raise RuntimeError("Different workloads or code capacities")
+    print(f'Committed bytes saved: {rows[0]["committed"] - rows[1]["committed"]:,}')
+
+
+if __name__ == "__main__":
+    main()

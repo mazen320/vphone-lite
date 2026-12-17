@@ -34,7 +34,8 @@ namespace Lite {
         string phone, target, build, local;
         int model, mode;
         int graphics;
-        bool statistics, branches, localCpu;
+        bool statistics, localCpu;
+        Translator translator;
         bool? cpuChoice;
         DispatcherTimer sessionTimer;
         CancellationTokenSource cancellation;

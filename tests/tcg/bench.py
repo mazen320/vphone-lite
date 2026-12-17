@@ -24,6 +24,8 @@ for size in (1, 2, 4, 16, 32, 64):
     PROFILES[f"replace{size}"] = {"VPHONE_IBC_REPLACE": str(size)}
 START = 0x40100000
 HANDLERS = START + 0x40000
+PATCH_SITE = START + 0x60000
+SAME_PAGE_JUMP = PATCH_SITE + 64
 TABLE = START + 0x100000
 VECTORS = START + 0x80000
 MASK = (1 << 32) - 1
@@ -132,6 +134,47 @@ def check_memory(emit, mov, uart, nodes):
             emit(0xB940018D)  # ldr w13, [x12]
             uart(13)
             expected.append((f"VA high={high} offset={offset}", ((high + 1) << 24) | offset, MASK))
+    return expected
+
+
+def check_relink(image, emit, mov, bne, uart):
+    """Rewrite one instruction and check both paths into it after every call."""
+    versions, repeats = 32, 3
+    paths = (("cross-page BL", PATCH_SITE), ("same-page B", SAME_PAGE_JUMP))
+    seed = 0x31415926
+    mov(0, seed)
+    mov(12, PATCH_SITE)
+    mov(13, 0x11000400)  # encoding of add w0, w0, #1
+    mov(14, versions)
+    rewrite = len(image)
+    emit(0xB900018D,  # str w13, [x12]
+         0xD50B7B2C,  # dc cvau, x12
+         0xD5033B9F,  # dsb ish
+         0xD50B752C,  # ic ivau, x12
+         0xD5033B9F,  # dsb ish
+         0xD5033FDF)  # isb
+    mov(15, repeats)
+    call = len(image)
+    for _, target in paths:
+        delta = (target - START - len(image)) // 4
+        assert 0 < delta < (1 << 25)
+        emit(0x94000000 | delta)  # bl target
+        uart(0)
+    emit(0x710005EF)  # subs w15, w15, #1
+    bne(call)
+    emit(0x111001AD,  # add w13, w13, #1024 (increment the encoded immediate)
+         0x710005CE)  # subs w14, w14, #1
+    bne(rewrite)
+
+    # Reuse both call sites after linking. Even one stale result must fail,
+    # regardless of whether a later call restores the final checksum.
+    expected = []
+    checksum = seed
+    for version in range(1, versions + 1):
+        for attempt in range(1, repeats + 1):
+            for path, _ in paths:
+                checksum = rol(checksum + version, 19)
+                expected.append((f"relink {path} version={version} call={attempt}", checksum, MASK))
     return expected
 
 
@@ -318,6 +361,7 @@ def guest(nodes, passes, samples):
     emit(0x71000739)  # subs w25, w25, #1
     bne(again)
     memory = check_memory(emit, mov, uart, nodes)
+    relink = check_relink(image, emit, mov, bne, uart)
     flags = check_flags(emit, mov, uart)
     mov(0, 0x84000008)
     emit(0xD4000002, 0x14000000)  # hvc #0 (PSCI SYSTEM_OFF), b .
@@ -327,6 +371,14 @@ def guest(nodes, passes, samples):
              0x1B040800,  # madd w0, w0, w4, w2
              0x13803400,  # ror w0, w0, #13
              0xD65F03C0)  # ret
+    image.extend(bytes(PATCH_SITE - START - len(image)))
+    emit(0x11000000,  # add w0, w0, #0 (rewritten before each group of calls)
+         0x13803400,  # ror w0, w0, #13
+         0xD65F03C0)  # ret
+    # The backward branch survives writes to the target on this page. It
+    # cannot be folded into its destination by forward branch following.
+    image.extend(bytes(SAME_PAGE_JUMP - START - len(image)))
+    emit(0x14000000 | (((PATCH_SITE - SAME_PAGE_JUMP) // 4) & 0x3FFFFFF))
     for offset in (0, 0x200):  # Same-EL synchronous vectors for SP0 and SPx
         image.extend(bytes(VECTORS + offset - START - len(image)))
         emit(0xD538400D,  # mrs x13, spsr_el1
@@ -346,15 +398,15 @@ def guest(nodes, passes, samples):
     descriptors[32] = 0x40000000 | 0x701
     descriptors[160] = 0x42000000 | 0x701
     image.extend(struct.pack("<2048Q", *descriptors))
-    return image, memory, flags
+    return image, memory, relink, flags
 
 
-def measure(exe, path, profile, checks, samples, expected):
+def measure(exe, path, profile, checks, samples, expected, cache):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("VPHONE_", "QEMU_"))}
     env.update(BASE)
     env.update(PROFILES[profile])
     # Keep guest memory small. Disable disks, networking, UI and monitor.
-    args = [str(exe), "-M", "virt", "-accel", "tcg,tb-size=64,thread=multi",
+    args = [str(exe), "-M", "virt", "-accel", f"tcg,tb-size={cache},thread=multi",
             "-cpu", CPU, "-m", "64M", "-smp", "1", "-nodefaults",
             "-display", "none", "-monitor", "none", "-nic", "none", "-serial", "stdio",
             "-device", f"loader,file=bench.guest,addr={START:#x},cpu-num=0,force-raw=on"]
@@ -395,6 +447,8 @@ def main():
     parser.add_argument("--profile", choices=PROFILES,
                         help="second configuration (default short, or upstream for --candidate-exe)")
     parser.add_argument("--rounds", type=int, default=4)
+    parser.add_argument("--cache", choices=[64, 3072], type=int, default=64,
+                        help="Translation buffer MiB. 3072 emits far-jump stubs on x64.")
     parser.add_argument("--samples", type=int, default=3)
     parser.add_argument("--passes", type=int, default=8192)
     parser.add_argument("--out", type=Path)
@@ -406,8 +460,8 @@ def main():
     exe = opts.qemu.resolve(strict=True)
     nodes = graph()
     checks = {task: reference(task, nodes, opts.passes) for task in TASKS}
-    image, memory, flags = guest(nodes, opts.passes, opts.samples)
-    expected = memory + flags
+    image, memory, relink, flags = guest(nodes, opts.passes, opts.samples)
+    expected = memory + relink + flags
     profile = opts.profile or ("upstream" if opts.candidate_exe else "short")
     candidate = "candidate" if opts.candidate_exe else profile
     arms = {"upstream": (exe, "upstream"),
@@ -426,11 +480,12 @@ def main():
         for i in range(opts.rounds):
             for name in (arms if i % 2 == 0 else reversed(arms)):
                 build, settings = arms[name]
-                values = measure(build, tmp, settings, checks, opts.samples, expected)
+                values = measure(build, tmp, settings, checks, opts.samples, expected, opts.cache)
                 records.append(dict(profile=name, round=i + 1, samples_ms=values))
     print(f"ARM64 TCG only | {CPU} | {opts.passes * INNER} iterations per sample | "
           f"{opts.rounds} runs x {opts.samples} warm samples")
-    print(f"Passed {len(memory)} memory and {len(flags)} condition/exception checks per process.")
+    print(f"Passed {len(memory)} memory, {len(relink)} relinking and "
+          f"{len(flags)} condition/exception checks per process.")
     print("Lower milliseconds is better. Delta is relative to the launcher's defaults.")
     for task in TASKS:
         results = {name: [statistics.median(r["samples_ms"][task]) for r in records
@@ -442,10 +497,11 @@ def main():
         comparison = f" | {delta:+.1f}% | faster in {wins}/{opts.rounds}" if len(arms) > 1 else ""
         print(f"{task:12} checksum {checks[task]:08x} | {' | '.join(fields)}{comparison}")
     if opts.out:
-        report = dict(cpu=CPU, passes=opts.passes, inner=INNER, base=BASE,
+        report = dict(cpu=CPU, passes=opts.passes, inner=INNER, base=BASE, cache_mib=opts.cache,
                       profiles={name: PROFILES[settings] for name, (_, settings) in arms.items()},
                       binary_sha256={name: sha256(build) for name, (build, _) in arms.items()},
-                      checks=checks, memory_checks=len(memory), flag_checks=len(flags), records=records)
+                      checks=checks, memory_checks=len(memory), relink_checks=len(relink),
+                      relink_checksum=relink[-1][1], flag_checks=len(flags), records=records)
         opts.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 

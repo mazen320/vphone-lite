@@ -8,15 +8,18 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace Lite {
+    internal enum Translator { Original, Compact, CompactBranches }
+
     internal sealed class LaunchSettings {
-        internal readonly bool Safe, Reuse, Stats, Branches, Metadata, LocalCpu;
-        internal bool Native {get {return Branches || Metadata;}}
-        internal LaunchSettings(int graphics, bool stats, bool branches=false, bool nativeBuild=false, bool localCpu=false) {
+        internal readonly bool Safe, Reuse, Stats, Branches, Metadata, LocalCpu, Native;
+        internal LaunchSettings(int graphics, bool stats, Translator translator=Translator.Original,
+                                bool nativeBuild=false, bool localCpu=false) {
             Safe=graphics==2;
             Reuse=graphics==1;
             Stats=stats;
-            Branches=nativeBuild && branches && !Safe;
-            Metadata=nativeBuild && Reuse;
+            Native=nativeBuild && !Safe && (translator==Translator.Compact || translator==Translator.CompactBranches);
+            Branches=Native && translator==Translator.CompactBranches;
+            Metadata=Native && Reuse;
             LocalCpu=localCpu && !Safe;
         }
         internal void Apply(ProcessStartInfo info) {
@@ -58,7 +61,7 @@ namespace Lite {
             if(!HasNative || !File.Exists(file) || Directory.GetFileSystemEntries(dir).Length!=1 ||
                (File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0 ||
                (File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0 || Hash(file)!=NativeHash)
-                throw new InvalidDataException("The experimental emulator is missing or changed. Extract this build again or select standard graphics and turn off the ARM branch option.");
+                throw new InvalidDataException("The experimental emulator is missing or changed. Extract this build again or choose the original CPU translator.");
             return file;
         }
         internal bool Installed { get { return File.Exists(Path.Combine(Home,"vphone.ps1")); } }

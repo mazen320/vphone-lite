@@ -98,14 +98,22 @@ namespace Lite {
                 new LaunchSettings(1,false).Apply(start);
                 Expect(start.EnvironmentVariables["M2V_KEPT_PIPELINES"]=="64","Explicit user choice");
                 start.EnvironmentVariables["VPHONE_FLAGS"]="1";
-                var native=new LaunchSettings(1,true,true,true);
+                var native=new LaunchSettings(1,true,Translator.CompactBranches,true);
                 native.Apply(start);
                 Expect(native.Native && start.EnvironmentVariables["VPHONE_CREATION_CACHE"]=="1024" &&
                     start.EnvironmentVariables["VPHONE_LITE_SPLIT_CC"]=="1" && !start.EnvironmentVariables.ContainsKey("VPHONE_FLAGS"),"Native switch isolation");
-                Expect(!new LaunchSettings(2,true,true,true).Native && !new LaunchSettings(1,true,true,false).Native,"Stock fallback");
-                Expect(!new LaunchSettings(2,true,true,true,true).LocalCpu && new LaunchSettings(0,false,false,false,true).LocalCpu,"Safe mode restores Windows scheduling");
+                Expect(!new LaunchSettings(2,true,Translator.CompactBranches,true).Native &&
+                    !new LaunchSettings(1,true,Translator.CompactBranches,false).Native &&
+                    !new LaunchSettings(1,true,Translator.Original,true).Native,"Stock fallback");
+                Expect(!new LaunchSettings(2,true,Translator.Compact,true,true).LocalCpu &&
+                    new LaunchSettings(0,false,Translator.Original,false,true).LocalCpu,"Safe mode restores Windows scheduling");
                 start.EnvironmentVariables["VPHONE_LITE_TLB_INDEX"]="1";
-                new LaunchSettings(1,false,false,true).Apply(start);
+                var compact=new LaunchSettings(0,false,Translator.Compact,true);
+                compact.Apply(start);
+                Expect(compact.Native && !compact.Metadata && !compact.Branches &&
+                    !start.EnvironmentVariables.ContainsKey("VPHONE_LITE_SPLIT_CC") &&
+                    !start.EnvironmentVariables.ContainsKey("VPHONE_CREATION_CACHE"),"Compact engine isolation");
+                new LaunchSettings(1,false,Translator.Compact,true).Apply(start);
                 Expect(!start.EnvironmentVariables.ContainsKey("VPHONE_LITE_TLB_INDEX") &&
                     !start.EnvironmentVariables.ContainsKey("VPHONE_LITE_SPLIT_CC"),"Unselected experiments leaked into graphics comparison");
                 if(rt.HasNative) {
@@ -139,6 +147,30 @@ namespace Lite {
                 pc.LargeCacheMask=0; pc.LocalGuestLimit=0; pc.InheritedGuestLimit=4;
                 l.ShowReady(@"D:\Phones\iPhone 16",pc,18L<<30);
                 Render(l,"launch-restricted",932,645);
+                var body=(StackPanel)l.Win.FindName("Body");
+                Func<bool> memoryWarning=()=>body.Children.OfType<Border>().Select(b=>b.Child)
+                    .OfType<TextBlock>().Any(t=>t.Text.StartsWith("Memory is tight."));
+                Expect(!memoryWarning(),"Unexpected warning with enough RAM and unknown commit");
+                pc.RamGiB=16; pc.AvailableMiB=12000; pc.CommitFreeMiB=22000; pc.CacheMiB=2048;
+                l.ShowReady(@"D:\Phones\iPhone 16",pc,18L<<30);
+                Render(l,"launch-low-memory",932,645);
+                Expect(memoryWarning(),"Low physical memory warning missing");
+                Expect(body.Children.OfType<Button>().Last().IsEnabled,"Memory warning blocked launch");
+                var choices=body.Children.OfType<DockPanel>().SelectMany(row=>row.Children.OfType<ComboBox>()).ToArray();
+                Expect(choices.Length==(rt.HasNative?3:2),"CPU selector availability");
+                if(rt.HasNative){
+                    var cpu=choices[1]; var graphics=choices[2];
+                    Expect(cpu.SelectedIndex==0,"Start on original translator");
+                    cpu.SelectedIndex=1;
+                    Render(l,"launch-compact",932,645);
+                    var scroll=(ScrollViewer)l.Win.FindName("Scroll");
+                    Expect(scroll.ScrollableHeight<1,"Launch button below the fold");
+                    Render(l,"launch-compact-narrow",710,475);
+                    graphics.SelectedIndex=2;
+                    Expect(!cpu.IsEnabled && cpu.SelectedIndex==0,"Safe mode left custom translator active");
+                    graphics.SelectedIndex=0;
+                    Expect(cpu.IsEnabled && cpu.SelectedIndex==0,"Safe mode restored a previous experiment");
+                }
                 l.RuntimePage();Render(l,"runtime",932,645);
                 Expect(rt.StartArgs(@"C:\a b\foo",true).EndsWith(" -VM \"C:\\a b\\foo\" -Safe"),"Quoted path");
                 Expect(rt.StartArgs(@"C:\a b\foo",false,6).EndsWith(" -VM \"C:\\a b\\foo\" -Smp 6"),"Six-core CPU budget");

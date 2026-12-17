@@ -182,6 +182,15 @@ public static class ChecksTest
             Expect(Checks.CacheBudget(64, 50000, threshold-1) == (gib-1)*1024, "avoid commit pressure");
         }
         Expect(Checks.CacheBudget(64, -1, 40000) == 2048, "unknown headroom");
+        Expect(Checks.CacheBudget(64, 13823, 13823) == 2048, "warning leaves minimum cache unchanged");
+        Expect(!Checks.MemoryTight(new PcInfo()), "no warning without memory readings");
+        Expect(!Checks.MemoryTight(new PcInfo { AvailableMiB = 20000 }), "unknown commit is quiet");
+        Expect(!Checks.MemoryTight(new PcInfo { CommitFreeMiB = 20000 }), "unknown RAM is quiet");
+        Expect(!Checks.MemoryTight(new PcInfo { AvailableMiB = 13824, CommitFreeMiB = 13824 }), "minimum fits exactly");
+        Expect(Checks.MemoryTight(new PcInfo { AvailableMiB = 13823, CommitFreeMiB = 20000 }), "physical memory warning");
+        Expect(Checks.MemoryTight(new PcInfo { AvailableMiB = 20000, CommitFreeMiB = 13823 }), "commit warning");
+        Expect(Checks.MemoryTight(new PcInfo { AvailableMiB = 0 }), "zero available RAM is known");
+        Expect(Checks.MemoryTight(new PcInfo { CommitFreeMiB = 0 }), "zero free commit is known");
         Expect(Checks.ParseWslMemory("[wsl2]\r\nmemory=12GB\r\n") == 12288, "WSL memory in GB");
         Expect(Checks.ParseWslMemory("[WSL2]\nMemory = 8704MB # note\n[other]\nmemory=5GB") == 8704, "WSL memory in MB");
         Expect(Checks.ParseWslMemory("[other]\nmemory=12GB") == -1, "wrong section");

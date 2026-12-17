@@ -23,6 +23,8 @@ The harness rejects failed QMP commands, including touch events and screen captu
 
 Use `--jit` to capture translated bytes, block count and cache flush count after settling and again at the end. QEMU walks all blocks, so the query can pause the guest. Compare flush-count changes over the same workload. A flush can have other causes besides memory pressure.
 
+Add `--arena` with 64-bit Windows Python to measure committed translation records separately. The probe checks the test process's allocation sizes against the pinned engine's arena reservation and rejects ambiguous results. Keep the default separate arena enabled. The compact build also reports its record stride. The two sampling operations are sequential while the phone runs. A cleared cache may retain earlier committed chunks, so avoid inferring a record size by dividing committed memory by the current block count.
+
 Use `--clocked --position inset` for repeatable timed drags. See [frame profiling](../frames/README.md) for touch timing, positioning, the optional Vulkan layer and `--frames`. Clocked drags skip missed moves and release at the last position. Retain the original gesture for comparison with older reports.
 
 Two additional research modes require a test PC with two unequal cache groups, each with at least eight eligible cores. In `--order`, a 3 selects the smaller cache group. A 2 uses the larger group and assigns each of the eight application vCPU threads to a separate two-thread physical core. It checks the 8 + 1 CPU layout, excludes the SEP processor, verifies Windows thread ownership and restores the original masks after the round. Close the test phone if the harness is forcibly stopped. Neither option is part of the launcher.

@@ -98,6 +98,7 @@ namespace Lite {
             timer.Tick+=delegate{Tick();};
             clock=Stopwatch.StartNew();timer.Start();
             Exception error=null;
+            bool memoryTight=false;
             try {
                 await Task.Run(()=>rt.Ensure(installer,Status,token));
                 token.ThrowIfCancellationRequested();
@@ -114,8 +115,12 @@ namespace Lite {
                     cancel.IsEnabled=false; Status("Starting the emulator",-1);
                     // The first download or a long review can change available memory.
                     // Never exceed the amount shown on the review screen.
-                    if(cache>2048) cache=Math.Min(cache,Checks.UpdateMemory(new PcInfo()));
-                    var session=new LaunchSettings(graphics,statistics,branches,rt.HasNative,localCpu);
+                    var memory=new PcInfo();
+                    Checks.UpdateMemory(memory);
+                    if(cache>2048) cache=Math.Min(cache,memory.CacheMiB);
+                    memoryTight=Checks.MemoryTight(memory);
+                    if(memoryTight) Banner(MemoryAdvice,true);
+                    var session=new LaunchSettings(graphics,statistics,translator,rt.HasNative,localCpu);
                     await Task.Run(()=>rt.StartPhone(folder,cache,session));
                 }
                 if(operation!="runtime"){ phone=folder; Save("phone",phone); }
@@ -125,6 +130,7 @@ namespace Lite {
                 bool stopped=token.IsCancellationRequested;
                 Header("VPHONE LITE",stopped?"Operation stopped":"We couldn’t finish",
                     stopped?"You can try again when you’re ready.":error.Message,Home);
+                if(memoryTight) Banner(MemoryAdvice,true);
                 if(operation=="make") {
                     if(File.Exists(rt.Log))Add(Btn("View setup log",()=>Open(rt.Log)),16);
                     Add(Btn("Review setup",Setup,true),12);
@@ -139,6 +145,7 @@ namespace Lite {
                 Add(Btn("Continue",Home,true),22);return;
             }
             Header("PHONE SESSION","Launch requested","The phone opens in its own window. Its first boot can take several minutes. You can close this launcher.",Home);
+            if(memoryTight) Banner(MemoryAdvice,true);
             if(statistics) SessionStats(folder);
             Space(14);KV("Translation cache",cache>0?cache/1024+" GiB":"Original");
             KV("Home screen","Ctrl + H"); KV("Pause or resume","Ctrl + P");KV("Lock or wake","Ctrl + L");

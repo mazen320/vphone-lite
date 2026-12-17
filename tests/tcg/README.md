@@ -2,7 +2,20 @@
 
 [bench.py](bench.py) exercises the real AArch64 translator with a small, self-contained instruction stream. It needs Python 3.9+ and a trusted QEMU executable with its dependencies. The test uses a temporary guest RAM image, one vCPU, 64 MiB of RAM, a 64 MiB TCG cache, no guest disk or networking, and no Apple software. Each guest shuts down through PSCI. Each child has a 60-second timeout.
 
-## Measured results
+## Translation record memory
+
+[arena.py](arena.py) runs a deterministic backward chain of 262,144 ARM additions on the virtual board. It verifies the final sum via the serial port, stops after completion, checks block counts and flushes with QMP, and queries Windows virtual memory allocation sizes for that child process. It rejects ambiguous reservations and checks the number of committed 256 KiB chunks against each expected record size. Run with 64-bit Windows Python and the two trusted builds. The second invocation needs more than 3 GiB of commit headroom.
+
+```powershell
+python -B tests/tcg/arena.py $reference $candidate
+python -B tests/tcg/arena.py $reference $candidate --cache 3072
+```
+
+On the Ryzen 9 9950X3D test PC, both builds reported 262,155 blocks and zero clears in both configurations. Committed record storage fell from 80.25 MiB to 64.25 MiB. The 256 MiB test used 25,234,111 bytes of translated code in each build. With 3 GiB it used 33,557,295 bytes in each. The larger cache includes far-jump stubs. Its size alone cannot prove a jump beyond 2 GiB executed.
+
+In separate comparisons against the previous native build, with experimental switches off, the mixed loop was 7.9% faster with a 64 MiB cache and 14.6% slower with a 3 GiB cache. Four alternating pairs per configuration with three timed samples per process were insufficient to establish a general speed improvement. Toolchain, process layout and host load can affect timings.
+
+## Earlier measurements
 
 The [precise flags patch](../../native/precise-flags.patch) reduced the branch-heavy guards test from **12.305 to 10.157 ms** in one Windows x64 comparison. The candidate finished sooner in all eight pairs. The mixed workload took **34.235 to 35.345 ms**, a 3.2% regression, and finished sooner in only one pair. Keep this option experimental until a phone test establishes its effect on apps and scrolling.
 
@@ -71,7 +84,9 @@ Each process runs one discarded warm-up followed by the requested timed samples.
 
 ## Correctness gates
 
-After timing, every process checks 112 memory results and 676 condition and exception results.
+After timing, every process checks 112 memory results, 192 results after code changes and 676 condition and exception results.
+
+- The guest rewrites an aligned ADD instruction 32 times, cleans the data cache, invalidates the instruction cache and executes the required barriers. Each version runs three times from each of two paths, a call from a different page and a backward jump from the same page. The host checks every result to catch stale links.
 
 - The memory cases cross 16 KiB boundaries with unaligned byte, word and paired operations. Surrounding bytes must survive a paired store. Two virtual addresses 4 GiB apart map to distinct physical RAM with identical low address bits. Alternating reads must return the correct value even when the TLB indices collide.
 - The condition matrix compares branch choice and the full NZCV register for 32-bit and 64-bit CMP and ANDS, register and immediate operands, six input pairs, and all fourteen conditional branch codes. High input bits are deliberately nonzero for W-register operations.

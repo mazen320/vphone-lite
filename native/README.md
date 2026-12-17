@@ -1,9 +1,10 @@
 # Native CPU and graphics experiments
 
-The default Lite package keeps the verified upstream executable. This directory builds a second executable from the same pinned sources for controlled comparisons. Each change can be enabled independently. A native build still needs the official runtime for libraries, scripts and firmware configuration.
+The default Lite package keeps the verified upstream executable. This directory builds a second executable from the same pinned sources for controlled comparisons. The candidate always uses compact translation records on native Windows x64. Its remaining experiments are independent switches. Both engines use the official runtime for libraries, scripts and firmware configuration.
 
 | Patch | Switch in the candidate process | What changes |
 | --- | --- | --- |
+| [Compact translation records](compact-tb.patch) | Select **Compact** in a native build | Pass a jump destination directly to the x64 patcher. The 64-byte aligned storage per translated block drops from 320 to 256 bytes. |
 | [Precise flags](precise-flags.patch) | `VPHONE_LITE_SPLIT_CC=1` | Compare unchanged register operands directly for eligible forward conditional exits. Recompute the architecturally visible NZCV flags on both edges. Ordinary TCG liveness can then eliminate overwritten writes without discarding fault state. |
 | [TLB index](tlb-index.patch) | `VPHONE_LITE_TLB_INDEX=1` | On x64 hosts with BMI2, use a rotate and masked 32-bit index. This keeps the dynamic mask, complete address tag comparison and slow path. Experimental benchmark only. |
 | [Shader metadata](creation-cache.patch) | `VPHONE_CREATION_CACHE=1024` | Retain up to 1,024 small records in each of two shader metadata caches on Windows. The larger reflection cache keeps the stock limit. |
@@ -14,6 +15,12 @@ When testing the branch patch leave `VPHONE_FLAGS` unset. Lite removes that expe
 
 The pinned [TLB bounds](https://github.com/atomsprout/qemu-vphone/blob/43f3f0a90adfe98c60248b378664a4117ceb8d24/accel/tcg/tlb-bounds.h) cap the number of entries at 2^(32 − page bits). With a 32-byte entry and a 16 KiB page, the original shifted address selects input bits 14 through 31 at most. A rotate by 9 wraps low address bits above the largest possible mask. The upper guest address still participates in the tag check. Tests include virtual addresses separated by 4 GiB. There was no consistent overall timing benefit, so this path is absent from launcher controls.
 
+### Compact translation records
+
+On the pinned native x64 backend, direct jumps store their destination in a displacement or in the far jump's constant pool slot. Five copies in the block record served only to pass the address to the patcher. Removing these five fields saves 40 bytes plus 24 bytes of alignment padding. The original linking locks, invalidation lists, cross-page checks and atomic instruction updates stay in use. Other backends and the interpreter keep their original fields. The native build checks the new structure size at compile time and exposes the stride through `info jit`.
+
+The separate Windows record area grows in 256 KiB steps. Its reservation and the executable cache capacity stay unchanged. This can reduce memory pressure on large workloads. The [controlled tests](../tests/tcg/README.md#translation-record-memory) also measured timing regressions, so the original translator remains the default.
+
 ## Build on Windows
 
 Use an isolated development machine. Allow several GB of scratch space. Install the [upstream prerequisites](https://github.com/atomsprout/vphone-windows/blob/v0.5.50/docs/build.md) including the dated Rust nightly with the Windows gnullvm target. The exact CLANG64 package list is in [native.yml](../.github/workflows/native.yml), including libpng, libjpeg-turbo and SDL2_image. Run inside MSYS2 CLANG64 from the repository root.
@@ -23,7 +30,7 @@ bash native/build-pair.sh .build/pair
 llvm-objcopy --strip-debug .build/pair/candidate/qemu-system-aarch64.exe .build/qemu-system-aarch64.exe
 ```
 
-Use a fresh output directory. The script verifies the release and all three submodule commits, builds the reference, applies the three patches to the scratch tree, builds the candidate and runs deterministic ARM64 checks. Both configurations omit the developer-only symlink tree to avoid requiring administrator privileges. Changed functions can lose their upstream profile weights. Include a control run with all switches disabled. Timings on shared CI runners are diagnostics only.
+Use a fresh output directory. The script verifies the release and all three submodule commits, builds the reference, applies the four patches to the scratch tree, builds the candidate and runs deterministic ARM64 checks. Both configurations omit the developer-only symlink tree to avoid requiring administrator privileges. Changed functions can lose their upstream profile weights. Include a control run with all switches disabled. Timings on shared CI runners are diagnostics only.
 
 To package a **local** native preview, use Windows PowerShell from the same repository. Supply only a binary compiled from sources you trust. A digest prevents accidentally substituting another binary after packaging. It does not authenticate the compiler or code.
 
@@ -31,10 +38,12 @@ To package a **local** native preview, use Windows PowerShell from the same repo
 .\build.ps1 -Test -NativeEngine .build\qemu-system-aarch64.exe
 ```
 
-Extract `dist\vphone-lite-native-x64.zip` in a new folder. The launcher verifies the extra executable against its embedded SHA-256 before each custom launch. **Standard** with the ARM experiment unchecked uses the upstream engine. **Extended cache** selects the native metadata patch and requests 512 retained Vulkan pipeline variants. **Try experimental ARM branch optimization** selects the branch patch. **Safe graphics** returns to the upstream engine. Shut down before switching. Local binaries may embed build paths. Keep them private.
+Extract `dist\vphone-lite-native-x64.zip` in a new folder. The launcher verifies the extra executable against its embedded SHA-256 before each custom launch. Start with **Original** and **Standard** graphics. Select **Compact · Saves memory** to try just the smaller records. **Compact · Test ARM branches** also enables the branch patch. **Extended cache** requests 512 retained Vulkan pipeline variants on either engine and enables the larger shader metadata caches on Compact. **Safe graphics** returns to the original engine. Shut down before switching. Local binaries may embed build paths. Keep them private.
 
 [CPU checks and results](../tests/tcg/README.md) · [Graphics checks and results](../tests/graphics/README.md) · [On-device test protocol](../tests/phone/README.md)
 
 ## Source notices
+
+The compact patch modifies the [pinned QEMU fork](https://github.com/atomsprout/qemu-vphone/tree/43f3f0a90adfe98c60248b378664a4117ceb8d24). Its hunks retain the respective source files' copyright and license terms.
 
 The patches carry the licenses of the files they change. The AArch64 translator is [LGPL-2.1-or-later](https://github.com/atomsprout/qemu-vphone/blob/43f3f0a90adfe98c60248b378664a4117ceb8d24/target/arm/tcg/translate-a64.c), the x86 backend retains [Fabrice Bellard's MIT notice](https://github.com/atomsprout/qemu-vphone/blob/43f3f0a90adfe98c60248b378664a4117ceb8d24/tcg/i386/tcg-target.c.inc), and the renderer is [GPL-2.0-or-later or LGPL-3.0-or-later](https://github.com/atomsprout/metal2vulkan/blob/f00c4616077595a321f7b478296a96020a7a5ee9/Cargo.toml). See the individual source trees for full license texts and dependency notices. No third-party emulator binary, firmware or phone data is committed here.

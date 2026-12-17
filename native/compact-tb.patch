@@ -1,0 +1,155 @@
+diff --git a/include/exec/translation-block.h b/include/exec/translation-block.h
+--- a/include/exec/translation-block.h
++++ b/include/exec/translation-block.h
+@@ -26,6 +26,15 @@
+     const void *ptr;    /* pointer to the translated code */
+     size_t size;
+ };
++
++/*
++ * Native Windows x64 encodes a direct exit in the instruction stream or
++ * in its adjacent far-jump slot. Neither refers back to jmp_target_addr.
++ * The interpreter and other native backends may keep pointers to it.
++ */
++#if defined(_WIN64) && defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER)
++#define VPHONE_LITE_COMPACT_TB 1
++#endif
+ 
+ struct TranslationBlock {
+     /*
+@@ -117,7 +126,9 @@
+ #define TB_JMP_OFFSET_INVALID 0xffff /* indicates no jump generated */
+     uint16_t jmp_reset_offset[TB_JMP_SLOTS]; /* offset of original jump target */
+     uint16_t jmp_insn_offset[TB_JMP_SLOTS];  /* offset of direct jump insn */
++#ifndef VPHONE_LITE_COMPACT_TB
+     uintptr_t jmp_target_addr[TB_JMP_SLOTS]; /* target address */
++#endif
+ 
+     /*
+      * Each TB has a NULL-terminated list (jmp_list_head) of incoming jumps.
+@@ -161,6 +172,11 @@
+     TranslationBlock *vphone_ibr_tb;
+ };
+ 
++#ifdef VPHONE_LITE_COMPACT_TB
++/* Recheck the arena stride if the pinned block layout changes. */
++QEMU_BUILD_BUG_ON(sizeof(TranslationBlock) != 256);
++#endif
++
+ /* The alignment given to TranslationBlock during allocation. */
+ #define CODE_GEN_ALIGN  16
+ 
+diff --git a/include/tcg/tcg.h b/include/tcg/tcg.h
+--- a/include/tcg/tcg.h
++++ b/include/tcg/tcg.h
+@@ -728,6 +728,9 @@
+ 
+ void tb_target_set_jmp_target(const TranslationBlock *, int,
+                               uintptr_t, uintptr_t);
++
++/* Native Windows x64 passes the destination directly to its patcher. */
++void tb_target_set_jmp_addr(uintptr_t addr, uintptr_t jmp_rx, uintptr_t jmp_rw);
+ 
+ void tcg_set_frame(TCGContext *s, TCGReg reg, intptr_t start, intptr_t size);
+ 
+diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -922,18 +922,19 @@
+ 
+ void tb_set_jmp_target(TranslationBlock *tb, int n, uintptr_t addr)
+ {
+-    /*
+-     * Get the rx view of the structure, from which we find the
+-     * executable code address, and tb_target_set_jmp_target can
+-     * produce a pc-relative displacement to jmp_target_addr[n].
+-     */
+-    const TranslationBlock *c_tb = tcg_splitwx_to_rx(tb);
+     uintptr_t offset = tb->jmp_insn_offset[n];
+     uintptr_t jmp_rx = (uintptr_t)tb->tc.ptr + offset;
+     uintptr_t jmp_rw = jmp_rx - tcg_splitwx_diff;
+ 
++#ifdef VPHONE_LITE_COMPACT_TB
++    tb_target_set_jmp_addr(addr, jmp_rx, jmp_rw);
++#else
++    /* Other backends may use a PC-relative reference into the RX view. */
++    const TranslationBlock *c_tb = tcg_splitwx_to_rx(tb);
++
+     tb->jmp_target_addr[n] = addr;
+     tb_target_set_jmp_target(c_tb, n, jmp_rx, jmp_rw);
++#endif
+ }
+ 
+ static inline void tb_add_jump(TranslationBlock *tb, int n,
+diff --git a/tcg/tcg.c b/tcg/tcg.c
+--- a/tcg/tcg.c
++++ b/tcg/tcg.c
+@@ -415,6 +415,7 @@
+     s->gen_tb->jmp_insn_offset[which] = tcg_current_code_size(s);
+ }
+ 
++#ifndef VPHONE_LITE_COMPACT_TB
+ static uintptr_t G_GNUC_UNUSED get_jmp_target_addr(TCGContext *s, int which)
+ {
+     /*
+@@ -423,6 +424,7 @@
+      */
+     return (uintptr_t)tcg_splitwx_to_rx(&s->gen_tb->jmp_target_addr[which]);
+ }
++#endif
+ 
+ static int __attribute__((unused))
+ tlb_mask_table_ofs(TCGContext *s, int which)
+@@ -1863,7 +1865,8 @@
+ /*
+  * vphone-linux TB arena (Windows; VPHONE_TB_ARENA=0 turns it off, and so does
+  * VPHONE_TB_RECYCLE): the TranslationBlock structures live in memory of their
+- * own instead of in front of their code. A structure takes 320 bytes and an
++ * own instead of in front of their code. With 64-byte alignment the native
++ * Windows x64 arena uses 256 bytes per record (originally 320), and an
+  * average TB's code about 530, and the code buffer cannot pass 2 GiB (the
+  * reach of a direct jump), so the buffer holds about 1.6 times the code
+  * before it is full and every TB is flushed. The arena is reserved once,
+diff --git a/tcg/i386/tcg-target.c.inc b/tcg/i386/tcg-target.c.inc
+--- a/tcg/i386/tcg-target.c.inc
++++ b/tcg/i386/tcg-target.c.inc
+@@ -2809,11 +2809,16 @@
+     tcg_out_modrm(s, OPC_GRP5, EXT5_JMPN_Ev, a0);
+ }
+ 
++#ifdef VPHONE_LITE_COMPACT_TB
++void tb_target_set_jmp_addr(uintptr_t addr, uintptr_t jmp_rx, uintptr_t jmp_rw)
++{
++#else
+ void tb_target_set_jmp_target(const TranslationBlock *tb, int n,
+                               uintptr_t jmp_rx, uintptr_t jmp_rw)
+ {
+     /* patch the branch destination */
+     uintptr_t addr = tb->jmp_target_addr[n];
++#endif
+     intptr_t disp = addr - (jmp_rx + 4);
+ 
+     if (unlikely(disp != (int32_t)disp)) {
+diff --git a/accel/tcg/tcg-stats.c b/accel/tcg/tcg-stats.c
+--- a/accel/tcg/tcg-stats.c
++++ b/accel/tcg/tcg-stats.c
+@@ -8,6 +8,8 @@
+ 
+ #include "qemu/osdep.h"
+ #include "qemu/accel.h"
++#include "qemu/cacheinfo.h"
++#include "exec/translation-block.h"
+ #include "qemu/qht.h"
+ #include "qapi/error.h"
+ #include "system/cpu-timers.h"
+@@ -180,6 +182,10 @@
+     g_string_append_printf(buf, "gen code size       %zu/%zu\n",
+                            tcg_code_size(), tcg_code_capacity());
+     g_string_append_printf(buf, "TB count            %zu\n", nb_tbs);
++#ifdef VPHONE_LITE_COMPACT_TB
++    g_string_append_printf(buf, "TB record stride    %zu bytes\n",
++                           ROUND_UP(sizeof(TranslationBlock), qemu_icache_linesize));
++#endif
+     g_string_append_printf(buf, "TB avg target size  %zu max=%zu bytes\n",
+                            nb_tbs ? tst.target_size / nb_tbs : 0,
+                            tst.max_target_size);

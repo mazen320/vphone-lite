@@ -47,15 +47,25 @@ namespace Lite
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern uint GetCompressedFileSize(string path, out uint high);
 
-        // Use the upstream ceilings. Leave 8 GiB for the guest and
-        // 2 GiB for other work. Allow for records alongside the cache (up to 75%).
-        // A low result still uses the upstream minimum, not a promise that it fits.
+        // Estimate 8 GiB for the guest, 2 GiB for other work and up to
+        // 75% of the translation cache for its separate block records.
+        const int MinimumCacheMiB = 2048;
+        static int LaunchEstimateMiB(int cacheMiB) { return 10240 + cacheMiB * 7 / 4; }
+
+        internal static bool MemoryTight(PcInfo pc)
+        {
+            int floor = LaunchEstimateMiB(MinimumCacheMiB);
+            return (pc.AvailableMiB >= 0 && pc.AvailableMiB < floor)
+                || (pc.CommitFreeMiB >= 0 && pc.CommitFreeMiB < floor);
+        }
+
+        // Keep the upstream ceilings and the minimum even below the estimate.
         public static int CacheBudget(int totalGiB, int availableMiB, int commitFreeMiB)
         {
-            int cap = totalGiB >= 60 ? 8192 : totalGiB >= 30 ? 6144 : totalGiB >= 22 ? 4096 : 2048;
-            long headroom = (long)Math.Min(availableMiB, commitFreeMiB) - 10240;
+            int cap = totalGiB >= 60 ? 8192 : totalGiB >= 30 ? 6144 : totalGiB >= 22 ? 4096 : MinimumCacheMiB;
+            int available = Math.Min(availableMiB, commitFreeMiB);
             // Keep another GiB of translations when it fits between upstream tiers.
-            while (cap > 2048 && cap * 7 / 4 > headroom) cap -= 1024;
+            while (cap > MinimumCacheMiB && LaunchEstimateMiB(cap) > available) cap -= 1024;
             return cap;
         }
 

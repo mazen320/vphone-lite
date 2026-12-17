@@ -220,7 +220,7 @@ def run(bench, report, q, pid, tmp, options):
     return dict(launch=launch, scroll=frame)
 
 
-def translation_stats(q):
+def translation_stats(q, arena_pid=None):
     # info jit walks translated blocks. Only request it outside timed sections.
     text = q.cmd("human-monitor-command", **{"command-line": "info jit"}).get("return", "")
     size = re.search(r"^gen code size\s+([0-9]+)/([0-9]+)", text, re.M)
@@ -228,8 +228,15 @@ def translation_stats(q):
     flushes = re.search(r"^TB flush count\s+([0-9]+)", text, re.M)
     if not (size and count and flushes):
         raise RuntimeError("Unable to read translation-buffer statistics")
-    return dict(used_bytes=int(size[1]), capacity=int(size[2]), blocks=int(count[1]),
-                flushes=int(flushes[1]))
+    stats = dict(used_bytes=int(size[1]), capacity=int(size[2]), blocks=int(count[1]),
+                 flushes=int(flushes[1]))
+    stride = re.search(r"^TB record stride\s+(\d+) bytes", text, re.M)
+    if stride:
+        stats["record_stride"] = int(stride[1])
+    if arena_pid is not None:
+        records = module("records", HERE.parent / "tcg" / "records.py")
+        stats["arena"] = records.arena_totals(stats["capacity"], records.reservations(arena_pid))
+    return stats
 
 
 def summary(rows):
@@ -280,7 +287,10 @@ def main():
     p.add_argument("--frames", action="store_true", help="Read the opt-in Vulkan timing layer")
     p.add_argument("--jit", action="store_true",
                    help="Read QEMU translation cache counters before and after the experiment")
+    p.add_argument("--arena", action="store_true", help="With --jit, record Windows translation record commits")
     opts = p.parse_args()
+    if opts.arena and not opts.jit:
+        p.error("--arena requires --jit")
     if not 100 <= opts.leg_ms <= 4000 or (opts.leg_ms != 500 and not opts.clocked):
         p.error("Use --clocked with a leg length between 100 and 4000 ms.")
     modes = {"0": "original", "1": "large_l3", "2": "per_core", "3": "small_l3"}
@@ -306,7 +316,8 @@ def main():
     time.sleep(opts.settle)
     if session(opts.vm) != state:
         raise RuntimeError("The phone session changed while settling.")
-    start_jit = translation_stats(q) if opts.jit else None
+    arena_pid = pid if opts.arena else None
+    start_jit = translation_stats(q, arena_pid) if opts.jit else None
     with tempfile.TemporaryDirectory(dir=opts.out.parent) as folder:
         tmp = (Path(folder).resolve() / "sample.ppm").as_posix()
         warmup = None
@@ -325,7 +336,9 @@ def main():
                         warmup=warmup, rows=rows, summary=summary(rows))
             opts.out.write_text(json.dumps(data, indent=2)+"\n", encoding="utf-8")
     if opts.jit:
-        data["jit"] = dict(before=start_jit, after=translation_stats(q))
+        if opts.arena and session(opts.vm) != state:
+            raise RuntimeError("The phone session changed during the test.")
+        data["jit"] = dict(before=start_jit, after=translation_stats(q, arena_pid))
         opts.out.write_text(json.dumps(data, indent=2)+"\n", encoding="utf-8")
         print("Translation cache", data["jit"], flush=True)
     print(json.dumps(data["summary"], indent=2))

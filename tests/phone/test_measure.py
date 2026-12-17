@@ -166,6 +166,23 @@ class Helpers(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             translation_stats(q)
 
+    def test_record_stride(self):
+        q = Mock()
+        q.cmd.return_value = {"return": "gen code size 123/268430336\r\nTB count 2\r\n"
+                              "TB record stride    256 bytes\r\nTB flush count 0\r\n"}
+        self.assertEqual(translation_stats(q)["record_stride"], 256)
+
+    def test_arena_identification(self):
+        records = module("records", HERE.parent / "tcg" / "records.py")
+        capacity = 268430336
+        pair = (201326592, 84148224)
+        self.assertEqual(records.arena_totals(capacity, [(123, 100), pair]),
+                         dict(reserved=pair[0], committed=pair[1]))
+        for regions in ([], [pair, pair], [(pair[0], 0)], [(pair[0], pair[1]+1)],
+                        [(pair[0], pair[0]+records.CHUNK)]):
+            with self.assertRaises(RuntimeError):
+                records.arena_totals(capacity, regions)
+
     def test_asymmetric_cache(self):
         records = bytearray()
         for core in range(16):
