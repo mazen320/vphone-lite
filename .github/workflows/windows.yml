@@ -40,4 +40,7 @@ jobs:
           $machines = & .\.build\runtime\bin\qemu-system-aarch64.exe -machine help
           if ($LASTEXITCODE -or -not ($machines -match 'vresearch101')) { throw 'Missing virtual phone machine' }
           $machines | Select-String 'vresearch101'
-          .\tests\CacheProbe.ps1 -Runtime .build/runtime
+      - name: Compare translator cache sizes without a guest
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: .\tests\CacheProbe.ps1 -Runtime .build/runtime

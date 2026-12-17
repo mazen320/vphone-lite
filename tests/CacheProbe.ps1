@@ -1,3 +1,4 @@
+#Requires -Version 7.2
 # Run only on a trusted, verified runtime. No guest, networking, Apple images or phone folder.
 param([Parameter(Mandatory=$true)][string]$Runtime)
 $ErrorActionPreference = 'Stop'
@@ -15,6 +16,8 @@ function Measure-Cache([int]$MiB) {
     $info.CreateNoWindow = $true
     $info.UseShellExecute = $false
     $info.RedirectStandardInput = $true
+    # Windows PowerShell can prepend a UTF-8 BOM before even the first raw write.
+    $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
     $child = [Diagnostics.Process]::Start($info)
