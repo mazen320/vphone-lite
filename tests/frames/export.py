@@ -2,6 +2,7 @@
 import argparse
 import csv
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -10,7 +11,10 @@ FIELDS = ("run round position leg_ms seconds scheduling moves skipped frames upd
           "first_ms tail_ms gaps_50 gaps_crossing_turn inside_long_ms outside_long_ms").split()
 
 
-def observations(run, doc):
+GAP_FIELDS = "run round leg_ms start_ms duration_ms".split()
+
+
+def observations(run, doc, gaps=False):
     """Skip the warm-up and never write device names, absolute clocks or identifiers."""
     if not run.isascii() or not run[:1].isalpha() or not run.replace("-", "").isalnum():
         raise ValueError("Choose a simple run label")
@@ -30,19 +34,30 @@ def observations(run, doc):
                   p["in_present_ms"]["max"], p["outside_present_ms"]["max"], p["first_ms"],
                   p["tail_ms"], p["at_least_50ms"], p["long_at_turn"],
                   p["long_inside_ms"], p["long_outside_ms"]]
-        if any(type(v) not in (int, float) for j, v in enumerate(values) if j != 2):
+        if any(type(v) not in (int, float) or not math.isfinite(v)
+               for j, v in enumerate(values) if j != 2):
             raise ValueError("Missing timing or counter")
-        yield [run, i, doc["position"], *values]
+        if not gaps:
+            yield [run, i, doc["position"], *values]
+            continue
+        if len(p["gaps_ms"]) != p["at_least_50ms"]:
+            raise ValueError("Missing gap measurements")
+        for start, duration in p["gaps_ms"]:
+            if (any(type(v) not in (int, float) or not math.isfinite(v) for v in (start, duration))
+                    or start < 0 or duration < 50):
+                raise ValueError("Invalid relative gap measurements")
+            yield [run, i, doc["leg_ms"], start, duration]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gaps", action="store_true", help="Show individual 50 ms gaps relative to the press")
     parser.add_argument("files", type=Path, nargs="+")
     args = parser.parse_args()
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(FIELDS)
+    writer.writerow(GAP_FIELDS if args.gaps else FIELDS)
     for path in args.files:
-        writer.writerows(observations(path.stem, json.loads(path.read_text(encoding="utf8"))))
+        writer.writerows(observations(path.stem, json.loads(path.read_text(encoding="utf8")), args.gaps))
 
 
 if __name__ == "__main__":

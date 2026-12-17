@@ -32,6 +32,15 @@ python -B tests/phone/measure.py --checkout .build/vphone-windows --vm 'F:\TestP
 
 ## Interpret the result
 
+Export the summary and relative times separately. Choose generic filenames. Each CSV includes the filename stem as its run label. Match the two by run and round. A round without any 50 ms gaps appears only in the summary.
+
+```powershell
+python -B tests/frames/export.py .build/frames.json | Set-Content -Encoding ascii .build/summary.csv
+python -B tests/frames/export.py --gaps .build/frames.json | Set-Content -Encoding ascii .build/gaps.csv
+```
+
+For a gap starting at `s` with duration `d`, check which scheduled turns `n × leg_ms` fall in `(s, s + d]`. The first turn has index 1. Even indices are returns toward the starting finger position. Relative times round to 0.001 ms, so a gap right on a boundary may differ from the unrounded count.
+
 `interval_ms` reports the time between starts of successive presentation calls. Each distribution uses the nearest observed rank for p50, p95 and p99. `in_present_ms` measures the duration of the host call. `outside_present_ms` covers everything between its return and the next call. A long outside interval can include guest work, a wait for GPU resources, an intentionally still image or an input delay. No part of this trace proves when the monitor scanned out a frame.
 
 `gaps_ms` lists the start, relative to the press, and duration of each interval of at least 50 ms. `long_at_turn` counts intervals that cross a scheduled gesture reversal. Overlap alone does not establish a cause. The first and last partial intervals are reported separately as `first_ms` and `tail_ms`. Compare them across runs, especially if input appears sluggish. A very slow first frame can be invisible to a steady-state percentile. Keep layer-enabled and uninstrumented tests distinct.

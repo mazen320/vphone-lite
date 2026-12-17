@@ -83,6 +83,25 @@ Use generic filenames such as `control.json` and `trial.json`. The CSV includes 
 - `vcpu_s` adds up CPU time across application CPU threads. Dividing by elapsed time gives `vcpu_cores`. The busiest fraction measures the most active thread over the whole interval. Work can move between threads. `cpu_s` includes all emulator threads, including screen capture. `sep_s` covers the separate SEP CPU. `other_cpu_s` includes all remaining work. Windows accounts for CPU time in steps and the readings are sequential. Any excess of thread time over process time appears as `cpu_skew_s`.
 - Only complete presentation calls inside each interval count. Calls spanning a boundary can be missing on both sides. `first_ms` and `tail_ms` measure from the start of the interval to the first call start and from the last call start to the end. With zero calls both show the full interval. Count that delay once. With fewer than two calls there is no interval percentile. The time spent in these calls cannot measure GPU execution or displayed frames.
 
+## Check memory on a 16 GB PC
+
+This test only observes the Windows host and the running emulator. It needs Python on Windows, a running phone and a writable output directory. It works with the normal launcher and needs no profiling layer, upstream checkout or administrator access. It sends no input, opens no apps and leaves the phone running. The CSV contains numbers only. Keep it local unless you choose to share it.
+
+1. Start the phone. Replace the path below with the folder of that running phone. Choose a new CSV filename for every boot.
+2. Run the command from the repository root. The default recording lasts an hour. Use `--seconds 30` first to check your setup.
+3. Unlock, use Settings, Calendar and Notes, switch between apps, scroll, then sleep and wake the guest. Leave your ordinary desktop apps open. Keep Windows awake. Note dropped gestures, excessive slowdowns, reloads and any errors separately.
+4. After recording, verify the phone still responds, shut it down normally and check the next boot. Repeat on three boots. Record the installed RAM, graphics adapter, phone profile, guest memory, CPU count and code cache size alongside the files.
+
+```powershell
+python -B tests/phone/pressure.py --vm 'F:\TestPhone' --out memory-1.csv
+```
+
+The recorder checks the phone folder, process identity, start time and both listening ports before sampling. It keeps a handle to that process. Early termination leaves an incomplete recording. Only the final row after the requested time has `complete=1`. This confirms the duration of the recording. Check for missing time and verify responsiveness separately.
+
+Each sample is about five seconds apart. `visible_mib` is RAM visible to Windows after hardware reservations. `available_mib` shows the amount Windows can readily use. `headroom_mib` is the difference between the system commit limit and committed memory. `resident_mib` includes shared pages. `private_mib` is process private committed memory. Peak counters cover the emulator's entire lifetime, including startup before recording. These numbers measure different resources and cannot be added together.
+
+`page_reads_s` is the Windows system-wide rate of disk reads used to resolve hard page faults. Blank means unavailable. Reads can come from other processes or memory-mapped files. The emulator's cumulative `faults` includes soft faults, which require no disk reads. Low available RAM, rising disk reads and pauses together warrant investigation. Keep incomplete sessions and unresponsive phones in the failure count.
+
 ## Comparing storage
 
 The harness reads QMP `query-blockstats` around each launch and drag. The `io` field contains byte counts, operation counts and accumulated request times across guest-facing block devices. Backing layers are excluded to avoid double-counting. The counters include background guest traffic. Overlapping operations can add up to more time than elapsed. They do not capture all host I/O, Windows paging or physical drive latency.
