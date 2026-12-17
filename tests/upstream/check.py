@@ -18,7 +18,7 @@ SITE = "https://github.com/atomsprout"
 URL = f"{SITE}/{PROJECT}/releases/download/v{VERSION}/{ASSET}"
 
 # Reviewed source may be ahead of the binary. Advancing these never updates Lite.
-HEAD = "b96771d13b28aa0aaf833f98572faa298852eabe"
+HEAD = "454d530e424f63e7b1a5f696bed1211021628eb1"
 MODULES = {
     "qemu-vphone": "43f3f0a90adfe98c60248b378664a4117ceb8d24",
     "reims-vgpu": "7364ce66cae9936b04e673a6d797277426669a59",
