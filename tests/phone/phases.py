@@ -49,6 +49,7 @@ class Mark:
     total: int
     threads: tuple
     count: int
+    generated: tuple = None
 
 
 def interval(before, after):
@@ -90,6 +91,12 @@ def interval(before, after):
                   interval_p95_ms=ms(gaps[(95 * len(gaps) - 1) // 100]) if gaps else None,
                   interval_max_ms=ms(gaps[-1]) if gaps else None,
                   present_total_ms=ms(sum(costs)), present_max_ms=ms(max(costs)) if costs else None)
+    if before.generated is not None or after.generated is not None:
+        import translation
+        if (before.generated is None or after.generated is None
+                or len(before.generated) != len(before.threads)):
+            raise ValueError("Mismatched translation counter marks")
+        result.update(translation.interval(before.generated, after.generated, freq))
     return result
 
 
@@ -97,7 +104,7 @@ class Probe(ExitStack):
     """One per verified phone. Take marks on one thread, then analyze off the timed path."""
     interval = staticmethod(interval)
 
-    def __init__(self, pid, q):
+    def __init__(self, pid, q, *, translations=False):
         super().__init__()
         ids = cpu_threads(q)
         self.api = api = kernel()
@@ -121,6 +128,10 @@ class Probe(ExitStack):
             frequency = c.c_int64()
             if not api.QueryPerformanceFrequency(c.byref(frequency)) or frequency.value != self.frequency:
                 raise ValueError("Unexpected frame clock frequency")
+            self.translator = None
+            if translations:
+                import translation
+                self.translator = self.enter_context(translation.mapping(pid, self.frequency))
         except BaseException:
             self.close()
             raise
@@ -139,7 +150,11 @@ class Probe(ExitStack):
         now, tick = time.monotonic(), presents.ticks()
         total = self._cpu(self.api.GetProcessTimes, self.process)
         threads = tuple(self._cpu(self.api.GetThreadTimes, h) for h in self.threads)
-        return Mark(self, now, tick, total, threads, count)
+        generated = None
+        if self.translator is not None:
+            import translation
+            generated = translation.snapshot(self.translator, len(threads))
+        return Mark(self, now, tick, total, threads, count, generated)
 
 
 FIELDS = ("elapsed_s vcpus vcpu_cores busiest_vcpu_fraction cpu_s vcpu_s sep_s other_cpu_s "
@@ -147,10 +162,24 @@ FIELDS = ("elapsed_s vcpus vcpu_cores busiest_vcpu_fraction cpu_s vcpu_s sep_s o
           "present_total_ms present_max_ms").split()
 
 
-def observations(run, doc):
+def export_fields(translations):
+    if translations:
+        import translation
+        return FIELDS + list(translation.FIELDS)
+    return FIELDS
+
+
+def observations(run, doc, *, translations=False):
     """Keep missed milestones and empty intervals visible. Ignore all other fields."""
     if not run.isascii() or not run[:1].isalpha() or not run.replace("-", "").isalnum():
         raise ValueError("Choose a simple run label")
+    app = doc.get("app", "settings")
+    if app not in ("settings", "calendar", "notes"):
+        raise ValueError("Unknown application")
+    if translations and doc.get("translations") is not True:
+        raise ValueError("Use tap.py --phases --translations")
+    fields = export_fields(translations)
+    action = "scroll" if app == "settings" else "button"
     order = doc["order"]
     if not order or set(order) - {"0", "1", "4"} or len(doc["rows"]) != len(order):
         raise ValueError("Expected a completed tap test")
@@ -161,9 +190,9 @@ def observations(run, doc):
         if row["mode"] != mode:
             raise ValueError("Unexpected scheduling order")
         for phase, key in (("change", "change_s"), ("content", "content_s"),
-                           ("scroll", "scroll_confirmed_s")):
+                           (action, action + "_confirmed_s")):
             stats = row.get("phases", {}).get(phase)
-            values = [row[key]] + ([stats[k] for k in FIELDS] if stats is not None else [None] * len(FIELDS))
+            values = [row[key]] + ([stats[k] for k in fields] if stats is not None else [None] * len(fields))
             if any(v is not None and (type(v) not in (int, float) or not math.isfinite(v) or v < 0)
                    for v in values):
                 raise ValueError("Expected nonnegative numerical measurements")
@@ -173,11 +202,13 @@ def observations(run, doc):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", type=Path, nargs="+")
+    parser.add_argument("--translations", action="store_true", help="Require and include translation counters")
     args = parser.parse_args()
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(["run", "round", "scheduling", "phase", "from_press_s", *FIELDS])
+    writer.writerow(["run", "round", "scheduling", "phase", "from_press_s", *export_fields(args.translations)])
     for path in args.files:
-        writer.writerows(observations(path.stem, json.loads(path.read_text(encoding="utf8"))))
+        doc = json.loads(path.read_text(encoding="utf8"))
+        writer.writerows(observations(path.stem, doc, translations=args.translations))
 
 
 if __name__ == "__main__":

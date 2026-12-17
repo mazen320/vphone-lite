@@ -69,6 +69,19 @@ The test opens Settings through the phone service and records a reference for th
 
 The test holds the icon for 100 ms and samples at most once every 75 ms while looking for content. The screen capture itself costs time. It samples every eighth pixel along both axes, writes temporary local screen data during the run and retains only timing summaries in the report. It counts missed checks separately. An unrecognized Settings launch stops further taps. Verify that all requested rounds finished and inspect the misses before comparing the medians.
 
+### Calendar and Notes
+
+Finish the welcome screens before starting. Use a dedicated test phone with an empty local Notes list and a stable Calendar day view. Close any popover or search panel. Verify the Home Screen icon and the in-app control by hand. Supply both pairs of coordinates as fractions of the guest image. The examples use one test layout. Change them to match your phone.
+
+```powershell
+python -B tests/phone/tap.py --checkout .build/vphone-windows --vm 'F:\TestPhone' --app calendar --icon .385 .356 --button .770 .086 --order 1001011001 --out .build/day.json
+python -B tests/phone/tap.py --checkout .build/vphone-windows --vm 'F:\TestPhone' --app notes --icon .385 .470 --button .902 .087 --order 0110100110 --out .build/list.json
+```
+
+Use Calendar Search and Notes More. The first content check uses the top date row for Calendar to avoid moving timeline details. Notes uses the list and title. Both require at least 100 reference edges and the same 80% match as Settings. After content appears, the tool presses the chosen control once. It looks for at least 80% of the newly revealed detail within four seconds, using a minimum of 20 distinct new edges. A dimmed background alone cannot pass. The Notes menu can settle slightly to either side, so the matcher allows a common horizontal translation of up to four pixels across the entire pattern.
+
+`button_confirmed_s` includes the time since the Home Screen tap and the later 100 ms press. A missing confirmation counts as a miss even when the app opened. Compare each app with itself. Switching from scroll to menu changes the amount of work and the visible response. Keep unscored calibration failures separate from scored attempts.
+
 ### Where the launch time goes
 
 For a separate profiling run, start the phone with the [Vulkan timing layer](../frames/README.md). Keep the window size unchanged. Pass the same options to the tap tool and add `--phases`. The tool validates the application and SEP CPU threads against the running emulator. It needs one Windows thread per guest CPU. This instrumentation is optional and stays outside the launcher.
@@ -84,6 +97,19 @@ Use generic filenames such as `control.json` and `trial.json`. The CSV includes 
 - `elapsed_s` measures time between counter readings. The first reading precedes the press. Subsequent readings follow image scoring. These durations can differ slightly from the differences between sample times.
 - `vcpu_s` adds up CPU time across application CPU threads. Dividing by elapsed time gives `vcpu_cores`. The busiest fraction measures the most active thread over the whole interval. Work can move between threads. `cpu_s` includes all emulator threads, including screen capture. `sep_s` covers the separate SEP CPU. `other_cpu_s` includes all remaining work. Windows accounts for CPU time in steps and the readings are sequential. Any excess of thread time over process time appears as `cpu_skew_s`.
 - Only complete presentation calls inside each interval count. Calls spanning a boundary can be missing on both sides. `first_ms` and `tail_ms` measure from the start of the interval to the first call start and from the last call start to the end. With zero calls both show the full interval. Count that delay once. With fewer than two calls there is no interval percentile. The time spent in these calls cannot measure GPU execution or displayed frames.
+
+### Measuring translation during an app launch
+
+Build the [developer engine](../../native/README.md) with `LITE_BUILD_TRANSLATION_TIME=1`. Start that engine with `VPHONE_LITE_TRANSLATION_TIME=1` and the timing layer. Leave `VPHONE_EVENT_STATS` unset. Add `--phases --translations` to the tap command. On a stock engine, omit `--translations`.
+
+```powershell
+python -B tests/phone/test_translation.py
+python -B tests/phone/phases.py --translations .build/dev-settings.json | Set-Content -Encoding ascii .build/generation.csv
+```
+
+The Windows x64 probe publishes counts and elapsed performance-counter ticks per virtual CPU. The reader verifies the process, counter frequency and stable per-CPU records. A completed call to `tb_gen_code_inner` counts once, including time waiting or descheduled inside that call. A call crossing an interval boundary counts at completion. Nonlocal exits do not increment the count. Concurrent work can overlap. The total across application CPUs can exceed wall time. The busiest individual CPU and the SEP are reported separately. These counters exclude time spent running the generated code and looking up existing blocks. Run controls without the probe for end-to-end comparisons.
+
+The same mapping records application CPU time spent in the mode 2 TLB flush barrier after the local flush. `barrier_ms` sums elapsed time through the wait, any queued work, and scheduling a fallback when necessary. It excludes execution of that later fallback. `busiest_barrier_ms` is the largest per-CPU sum. `empty_polls` and `queued_polls` describe the queue immediately before the existing work drain. It can change before the drain locks it. The diagnostic observes every poll without changing synchronization. Interpret zero counts as no measured activity, and verify the barrier mode separately.
 
 ## Check memory on a 16 GB PC
 

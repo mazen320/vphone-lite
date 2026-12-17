@@ -24,6 +24,8 @@ The pinned [TLB bounds](https://github.com/atomsprout/qemu-vphone/blob/43f3f0a90
 
 ### Code buffer memory
 
+Use `LITE_BUILD_TRANSLATION_TIME=1` to build the optional [per-CPU translation timer](../tests/phone/README.md#measuring-translation-during-an-app-launch). It requires a second switch at runtime, `VPHONE_LITE_TRANSLATION_TIME=1`. Use `python -B tests/tcg/arena.py <reference> <candidate> --translations` for a guest code generation smoke test.
+
 The optional [Windows code buffer experiment](../tests/tcg/CODE.md) delays commitment of unused translation regions. Build with `LITE_BUILD_LAZY_CODE=1`. The switch is disabled at runtime unless explicitly requested. The code buffer can still reach its previous size. Keep the launcher memory checks in place.
 
 ## Compact translation records

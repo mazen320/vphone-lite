@@ -1,0 +1,234 @@
+diff --git a/accel/tcg/tb-internal.h b/accel/tcg/tb-internal.h
+--- a/accel/tcg/tb-internal.h
++++ b/accel/tcg/tb-internal.h
+@@ -22,6 +22,12 @@
+  */
+ #define GETPC_ADJ   2
+ 
++#if defined(_WIN64) && defined(__x86_64__)
++extern struct LiteTranslationMap *lite_translation;
++void lite_barrier_add(unsigned cpu_index, uint64_t ticks, uint64_t empty,
++                      uint64_t queued, bool fallback);
++#endif
++
+ void tb_lock_page0(tb_page_addr_t);
+ void tb_lock_page1(tb_page_addr_t, tb_page_addr_t);
+ void tb_unlock_page1(tb_page_addr_t, tb_page_addr_t);
+diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
+--- a/accel/tcg/translate-all.c
++++ b/accel/tcg/translate-all.c
+@@ -328,6 +328,116 @@
+     }
+ }
+ 
++#if defined(_WIN64) && defined(__x86_64__)
++/*
++ * Developer-only launch profiling. ABI v1 contains a 64-byte header and
++ * one 64-byte record per CPU index. Pagefile-backed mappings start at zero,
++ * so readers can take a baseline before even the first translation.
++ */
++typedef struct LiteTranslationRow {
++    uint64_t seq;
++    uint64_t calls;
++    uint64_t ticks;
++    uint64_t barriers;
++    uint64_t wait_ticks;
++    uint64_t empty;
++    uint64_t queued;
++    uint64_t fallbacks;
++} LiteTranslationRow;
++
++typedef struct LiteTranslationMap {
++    uint32_t magic;
++    uint32_t version;
++    uint32_t pid;
++    uint32_t slots;
++    uint64_t frequency;
++    uint8_t padding[40];
++    LiteTranslationRow cpu[64];
++} LiteTranslationMap;
++
++LiteTranslationMap *lite_translation;
++
++static void __attribute__((constructor)) lite_translation_init(void)
++{
++    const char *enable = getenv("VPHONE_LITE_TRANSLATION_TIME");
++    const char *events = getenv("VPHONE_EVENT_STATS");
++    LiteTranslationMap *map;
++    LARGE_INTEGER freq;
++    DWORD pid;
++    HANDLE handle;
++    char name[64];
++
++    QEMU_BUILD_BUG_ON(sizeof(LiteTranslationRow) != 64);
++    QEMU_BUILD_BUG_ON(offsetof(LiteTranslationMap, cpu) != 64);
++    /* Keep the existing, heavier translation classifier on a separate run. */
++    if (!enable || strcmp(enable, "1") || (events && atoi(events) > 0) ||
++        !QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0) {
++        return;
++    }
++    pid = GetCurrentProcessId();
++    snprintf(name, sizeof(name), "Local\\VPhoneLiteTranslation-%lu", pid);
++    SetLastError(ERROR_SUCCESS);
++    handle = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE,
++                                0, sizeof(*map), name);
++    if (!handle) {
++        return;
++    }
++    if (GetLastError() == ERROR_ALREADY_EXISTS) {
++        CloseHandle(handle);
++        return;
++    }
++    map = MapViewOfFile(handle, FILE_MAP_WRITE, 0, 0, sizeof(*map));
++    if (!map) {
++        CloseHandle(handle);
++        return;
++    }
++    /* Retain the named handle and view until the process exits. */
++    map->version = 1;
++    map->pid = pid;
++    map->slots = ARRAY_SIZE(map->cpu);
++    map->frequency = freq.QuadPart;
++    qatomic_store_release(&map->magic, 0x31544c56u); /* "VLT1" */
++    lite_translation = map;
++}
++
++/*
++ * Only the executing vCPU writes its own row. Readers retry the row if
++ * seq is odd or changes around their copy. Begin publication after the
++ * translation returns, so a non-local CPU exit can never leave seq odd.
++ */
++static void lite_translation_add(LiteTranslationRow *row, uint64_t elapsed)
++{
++    uint64_t seq = qatomic_read(&row->seq);
++
++    qatomic_set(&row->seq, seq + 1);
++    smp_wmb();
++    qatomic_set(&row->calls, qatomic_read(&row->calls) + 1);
++    qatomic_set(&row->ticks, qatomic_read(&row->ticks) + elapsed);
++    qatomic_store_release(&row->seq, seq + 2);
++}
++
++void lite_barrier_add(unsigned cpu_index, uint64_t ticks, uint64_t empty,
++                      uint64_t queued, bool fallback)
++{
++    LiteTranslationRow *row;
++    uint64_t seq;
++
++    if (cpu_index >= ARRAY_SIZE(lite_translation->cpu)) {
++        return;
++    }
++    row = &lite_translation->cpu[cpu_index];
++    seq = qatomic_read(&row->seq);
++    qatomic_set(&row->seq, seq + 1);
++    smp_wmb();
++    qatomic_set(&row->barriers, qatomic_read(&row->barriers) + 1);
++    qatomic_set(&row->wait_ticks, qatomic_read(&row->wait_ticks) + ticks);
++    qatomic_set(&row->empty, qatomic_read(&row->empty) + empty);
++    qatomic_set(&row->queued, qatomic_read(&row->queued) + queued);
++    qatomic_set(&row->fallbacks, qatomic_read(&row->fallbacks) + fallback);
++    qatomic_store_release(&row->seq, seq + 2);
++}
++#endif
++
+ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
+ {
+     if (unlikely(vphone_ev_on)) {
+@@ -344,6 +454,22 @@
+         }
+         return tb;
+     }
++#if defined(_WIN64) && defined(__x86_64__)
++    if (unlikely(lite_translation) &&
++        (unsigned)cpu->cpu_index < ARRAY_SIZE(lite_translation->cpu)) {
++        LARGE_INTEGER start, end;
++
++        if (QueryPerformanceCounter(&start)) {
++            TranslationBlock *tb = tb_gen_code_inner(cpu, s);
++
++            if (QueryPerformanceCounter(&end) && end.QuadPart >= start.QuadPart) {
++                lite_translation_add(&lite_translation->cpu[cpu->cpu_index],
++                                     end.QuadPart - start.QuadPart);
++            }
++            return tb;
++        }
++    }
++#endif
+     return tb_gen_code_inner(cpu, s);
+ }
+ 
+@@ -714,6 +840,13 @@
+     }
+ 
+     tb_jmp_cache_ras_stale(jc);
++    /* Full flush and partial recycling both visit every CPU here before
++     * reusing any TB memory. Other CPUs can also clear entries in parallel. */
++    if (lite_dispatch_enabled) {
++        for (int i = 0; i < LITE_DISPATCH_SLOTS; i++) {
++            qatomic_set(&jc->lite_dispatch[i], NULL);
++        }
++    }
+     for (int i = 0; i < TB_JMP_CACHE_SIZE; i++) {
+         qatomic_set(&jc->array[i].tb, NULL);
+     }
+diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -693,6 +693,11 @@
+ {
+     TLBFlushBarrier *b = tlb_barrier;
+     int64_t deadline;
++#if defined(_WIN64) && defined(__x86_64__)
++    LARGE_INTEGER start, end;
++    uint64_t empty = 0, queued = 0;
++    bool timing, fallback = false;
++#endif
+ 
+     switch (tlb_flush_mode()) {
+     case 1:
+@@ -704,6 +709,9 @@
+         if (!b) {
+             return;
+         }
++#if defined(_WIN64) && defined(__x86_64__)
++        timing = unlikely(lite_translation) && QueryPerformanceCounter(&start);
++#endif
+         deadline = get_clock() + tlb_barrier_limit_ns();
+         while (qatomic_read(&b->pending) > 0) {
+             if (cpu_exclusive_pending()) {
+@@ -714,6 +722,16 @@
+                 tlb_barrier_note(&tbw_timeout);
+                 break;
+             }
++#if defined(_WIN64) && defined(__x86_64__)
++            /* Observe the queue without changing the drain or its locking. */
++            if (unlikely(timing)) {
++                if (QSIMPLEQ_EMPTY_ATOMIC(&src_cpu->work_list)) {
++                    empty++;
++                } else {
++                    queued++;
++                }
++            }
++#endif
+             if (!process_queued_cpu_work_nonexclusive(src_cpu)) {
+                 tlb_barrier_note(&tbw_work);
+                 break;
+@@ -729,7 +747,17 @@
+              * guest code again (its queued work comes first).
+              */
+             async_safe_run_on_cpu(src_cpu, tlb_barrier_fallback, RUN_ON_CPU_NULL);
+-        }
++#if defined(_WIN64) && defined(__x86_64__)
++            fallback = true;
++#endif
++        }
++#if defined(_WIN64) && defined(__x86_64__)
++        if (unlikely(timing) && QueryPerformanceCounter(&end) &&
++            end.QuadPart >= start.QuadPart) {
++            lite_barrier_add(src_cpu->cpu_index, end.QuadPart - start.QuadPart,
++                             empty, queued, fallback);
++        }
++#endif
+         tlb_barrier_unref(b);
+         return;
+     default:

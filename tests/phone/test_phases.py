@@ -76,6 +76,27 @@ class Phases(unittest.TestCase):
             with self.assertRaises(ValueError):
                 list(phases.observations("a", doc))
 
+    def test_translation_and_control_export(self):
+        a = replace(self.a, generated=((10, 100, 5, 20, 3, 4, 1), (1, 2, 0, 0, 0, 0, 0), (0,) * 7))
+        b = replace(self.b, generated=((14, 106, 7, 25, 5, 8, 2), (2, 10, 1, 3, 1, 0, 0),
+                                      (1, 3, 9, 999, 8, 7, 6)))
+        result = phases.interval(a, b)
+        self.assertEqual(result["translations"], 5)
+        self.assertEqual(result["translation_ms"], 14)
+        self.assertEqual(result["sep_translation_ms"], 3)
+        row = dict(mode="original", change_s=1, content_s=2, button_confirmed_s=3,
+                   phases={"button": result})
+        doc = dict(app="calendar", translations=True, warmup=row, rows=[row], order="0")
+        rows = list(phases.observations("app", doc, translations=True))
+        self.assertEqual(rows[2][3:5], ["button", 3])
+        self.assertEqual(rows[2][-11:], [5, 14, 8, 1, 3, 3, 8, 5, 3, 4, 1])
+        self.assertEqual(rows[0][-11:], [None] * 11)
+        with self.assertRaises(ValueError):
+            phases.interval(a, self.b)
+        for change in [dict(app="private"), dict(translations=False)]:
+            with self.assertRaises(ValueError):
+                list(phases.observations("app", dict(doc, **change), translations=True))
+
     def test_wrap_and_nearest_rank(self):
         start = presents.CAPACITY - 1
         calls = [(100 + i * 10, 101 + i * 10, 0, 1) for i in range(20)]

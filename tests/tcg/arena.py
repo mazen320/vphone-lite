@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -69,9 +70,29 @@ def jit_info(child):
         watchdog.join()
 
 
-def run(exe, cache, *, allocator=None, cpus=1, count=COUNT, records=True):
+def check_translations(pid, count, cpus):
+    # The virt machine has no SEP. Only CPU 0 executes this checksum program.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "phone"))
+    try:
+        import translation
+    finally:
+        sys.path.pop(0)
+    freq = c.c_int64()
+    if not c.windll.kernel32.QueryPerformanceFrequency(c.byref(freq)):
+        raise RuntimeError("Missing Windows performance clock")
+    with translation.mapping(pid, freq.value) as view:
+        mark = translation.snapshot(view, cpus)
+    calls, ticks = mark[0][:2]
+    if not count <= calls < count + 100 or not ticks or any(any(row[:2]) for row in mark[1:]):
+        raise RuntimeError("Unexpected translation counts or time")
+    print(f"CPU 0 generated {calls} blocks in {ticks / freq.value:.6f} seconds")
+
+
+def run(exe, cache, *, allocator=None, cpus=1, count=COUNT, records=True, timing=False):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("VPHONE_", "QEMU_"))}
     env.update(BASE, VPHONE_TB_ARENA="1" if records else "0")
+    if timing:
+        env["VPHONE_LITE_TRANSLATION_TIME"] = "1"
     if allocator is not None:
         env["VPHONE_LITE_LAZY_CODE"] = {"eager": "0", "lazy": "1", "trim": "trim"}[allocator]
     with tempfile.TemporaryDirectory() as directory:
@@ -100,6 +121,8 @@ def run(exe, cache, *, allocator=None, cpus=1, count=COUNT, records=True):
                     regions = reservations(child.pid)
                 else:
                     code = code_totals(cache, reservations(child.pid, code=True))
+                if timing:
+                    check_translations(child.pid, count, cpus)
                 info, err = jit_info(child)
             finally:
                 if child.poll() is None:
@@ -121,10 +144,13 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("reference", type=Path)
     p.add_argument("candidate", type=Path)
+    p.add_argument("--translations", action="store_true", help="Check candidate timing with four vCPUs")
     p.add_argument("--cache", choices=[256, 3072], default=256, type=int)
     args = p.parse_args()
     if os.name != "nt" or c.sizeof(c.c_void_p) != 8:
         p.error("This test requires Windows x64 and a 64-bit Python.")
+    if args.translations:
+        run(args.candidate.resolve(strict=True), 64, cpus=4, count=4096, timing=True)
     rows = []
     for label, path, stride in [("reference", args.reference, 320), ("candidate", args.candidate, 256)]:
         data = run(path.resolve(strict=True), args.cache)

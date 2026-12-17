@@ -1,4 +1,4 @@
-"""Time a Settings Home Screen tap and verify the response to one drag on a test phone."""
+"""Time a Home Screen tap and verify an in-app response on a dedicated test phone."""
 import argparse
 from contextlib import ExitStack
 import json
@@ -12,17 +12,21 @@ import time
 import measure
 from topology import MODES, trial_placement
 
-SETTINGS = {"bundle_id": "com.apple.Preferences"}
+APPS = dict(zip(("settings", "calendar", "notes"), ({"bundle_id": b} for b in measure.BUNDLES)))
+SETTINGS = APPS["settings"]
 
 
 class Pattern:
     """Sample high-contrast detail. Uniform backgrounds must never count as app content."""
-    def __init__(self, frame):
+    def __init__(self, frame, bounds=None):
         self.size = w, h = frame[:2]
         self.channels = frame[2]
         stride, rows = (w + 7) // 8, (h + 7) // 8
         self.edges = []
-        for y in range(rows // 6, rows * 4 // 5):
+        lo, hi = (rows // 6, rows * 4 // 5) if bounds is None else (int(v * rows) for v in bounds)
+        if not 0 <= lo < hi <= rows:
+            raise ValueError("Invalid reference bounds")
+        for y in range(lo, hi):
             for x in range(1, stride - 1):
                 i = y * stride + x
                 diff, side, channel = max((c[i+step] - c[i], step, k)
@@ -119,6 +123,87 @@ def swipe(q, sleep=time.sleep):
         q.touch(0.5, y, False)
 
 
+def press(q, point):
+    try:
+        q.touch(*point, True)
+        time.sleep(0.1)
+    finally:
+        q.touch(*point, False)
+
+
+def button_pattern(before, after):
+    """Keep only detail newly visible after tapping the app's control."""
+    target = Pattern(after, (.06, .98))
+    if before[:2] != target.size:
+        raise ValueError("Screen dimensions changed")
+    # Drop edges already present on the app screen. Merely dimming the
+    # background of Calendar must not count as opening the search controls.
+    target.edges = [(i, j, k) for i, j, k in target.edges
+                    if before[2][k][j] - before[2][k][i] < 16]
+    if len(target.edges) < 20:
+        raise ValueError("Too little new detail after the control tap")
+    return target
+
+
+class MenuPattern:
+    """A popover can settle a few pixels left or right of its tap anchor."""
+    def __init__(self, target, path):
+        self.target = target
+        self.path = Path(path)
+
+    def score(self, frame):
+        # The pinned screen_sample just validated this P6 dump. Read the
+        # same capture at full horizontal resolution, without another QMP call.
+        base = self.target.score(frame)
+        if base >= .90:
+            return base
+        w, h = frame[:2]
+        data = self.path.read_bytes()
+        stride = (w * 3 + 3) & ~3
+        if len(data) < stride * h:
+            stride = w * 3
+        if len(data) < stride * h:
+            raise ValueError("Incomplete screen capture")
+        rgb = memoryview(data)[-stride * h:]
+        cols = (w + 7) // 8
+        channels = self.target.channels
+        def offset(i):
+            y, x = divmod(i, cols)
+            return 8 * (y * stride + x * 3)
+        points = [(offset(i), offset(j), k, tuple(c[i] for c in channels))
+                  for i, j, k in self.target.edges
+                  if 4 <= (j % cols) * 8 < w - 4 and (i % cols) * 8 < w - 4]
+        if len(points) < 20:
+            return base
+        # Require the same shift for every edge, never independent best fits.
+        for dx in (-1, 1, -2, 2, -3, 3, -4, 4):
+            d = 3 * dx
+            hits = sum(rgb[j+d+k] - rgb[i+d+k] >= 32 and
+                       all(abs(rgb[i+d+n] - value) <= 24 for n, value in enumerate(color))
+                       for i, j, k, color in points)
+            base = max(base, hits / len(self.target.edges))
+        return base
+
+
+def calibrate_control(rpc, q, sample, app, button):
+    rpc("apps.launch", APPS[app])
+    time.sleep(8)
+    first = sample()
+    # Calendar's date row stays fixed while the timeline can move with the clock.
+    bounds = (.06, .23) if app == "calendar" else (.06, .91)
+    content = Pattern(first, bounds)
+    time.sleep(1)
+    if content.score(sample()) < .95:
+        raise RuntimeError("Unstable app reference")
+    press(q, button)
+    time.sleep(4)
+    target = button_pattern(first, sample())
+    time.sleep(.5)
+    if target.score(first) >= .4 or target.score(sample()) < .90:
+        raise RuntimeError("Unstable or indistinct control response")
+    return content, target
+
+
 def calibrate(rpc, q, sample):
     # Wait for a stable list before recording
     # its contrast pattern. The phone may still be indexing at this point.
@@ -133,25 +218,23 @@ def calibrate(rpc, q, sample):
     return content, ScrolledList(content)
 
 
-def reset(rpc, sample):
+def reset(rpc, sample, app="settings"):
     rpc("input.button", {"name": "home"})
     time.sleep(3)
-    rpc("apps.terminate", SETTINGS)
+    rpc("apps.terminate", APPS[app])
     time.sleep(2)
     return sample()
 
 
-def trial(q, sample, icon, content, moved, changed=None, probe=None):
+def trial(q, sample, icon, content, moved, changed=None, probe=None, *, button=None):
     marks = {}
     if probe:
         marks["press"] = probe.snapshot()
     start = time.monotonic()
-    try:
-        q.touch(*icon, True)
-        time.sleep(0.1)
-    finally:
-        q.touch(*icon, False)
-    result = dict(change_s=None, content_s=None, scroll_confirmed_s=None)
+    press(q, icon)
+    action = "scroll" if button is None else "button"
+    response = action + "_confirmed_s"
+    result = {"change_s": None, "content_s": None, response: None}
 
     def screen_change(screen, captured):
         if changed and result["change_s"] is None and changed(screen) > 0.30:
@@ -168,26 +251,29 @@ def trial(q, sample, icon, content, moved, changed=None, probe=None):
         # exists between them in that case.
         same = "change" in marks and result["change_s"] == result["content_s"]
         marks["content"] = marks["change"] if same else probe.snapshot()
-    swipe(q)
-    scrolled = wait_match(sample, moved, 0.50, 4)
-    if scrolled is not None:
-        result["scroll_confirmed_s"] = round(scrolled - start, 3)
+    if button is None:
+        swipe(q)
+    else:
+        press(q, button)
+    confirmed = wait_match(sample, moved, 0.50 if button is None else 0.80, 4)
+    if confirmed is not None:
+        result[response] = round(confirmed - start, 3)
         if probe:
-            marks["scroll"] = probe.snapshot()
+            marks[action] = probe.snapshot()
     if probe:
         result["phases"] = {}
-        for left, right in (("press", "change"), ("change", "content"), ("content", "scroll")):
+        for left, right in (("press", "change"), ("change", "content"), ("content", action)):
             if left in marks and right in marks and marks[left] is not marks[right]:
                 result["phases"][right] = probe.interval(marks[left], marks[right])
     return result
 
 
-def summary(rows):
+def summary(rows, response="scroll_confirmed_s"):
     out = {}
     for mode in sorted({row["mode"] for row in rows}):
         series = [row for row in rows if row["mode"] == mode]
         stats = dict(attempts=len(series))
-        for key in ("change_s", "content_s", "scroll_confirmed_s"):
+        for key in ("change_s", "content_s", response):
             times = [r[key] for r in series if r[key] is not None]
             stats[key] = round(statistics.median(times), 3) if times else None
             stats[key + "_missing"] = len(series) - len(times)
@@ -200,14 +286,24 @@ def main():
     p.add_argument("--vm", required=True, type=Path)
     p.add_argument("--checkout", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--app", choices=APPS, default="settings")
+    p.add_argument("--button", nargs=2, type=float, metavar=("X", "Y"),
+                   help="Center of Calendar Search or Notes More on a dedicated test phone")
+    p.add_argument("--translations", action="store_true",
+                   help="Measure JIT work in a developer build. Requires --phases.")
     p.add_argument("--icon", nargs=2, type=float, required=True, metavar=("X", "Y"),
-                   help="Normalized Settings icon center on the first Home Screen")
+                   help="Normalized app icon center on the first Home Screen")
     p.add_argument("--order", default="00000",
                    help="0 original, 1 large L3, 4 large L3 for application CPUs only")
     p.add_argument("--settle", type=int, default=130)
     p.add_argument("--phases", action="store_true",
                    help="Measure Windows CPU time and Vulkan calls. Requires the test layer.")
     args = p.parse_args()
+    if args.translations and not args.phases:
+        p.error("--translations requires --phases")
+    if ((args.app == "settings") != (args.button is None)
+            or (args.button and not all(0 < x < 1 for x in args.button))):
+        p.error("Use --button X Y for Calendar and Notes only")
     if (not args.order or set(args.order) - {"0", "1", "4"} or args.settle < 0 or args.out.exists()
             or args.out.suffix.lower() != ".json" or not all(0 < x < 1 for x in args.icon)):
         p.error("Check icon fractions, order, settle and a new output JSON path")
@@ -229,7 +325,7 @@ def main():
         probe = None
         if args.phases:
             from phases import Probe
-            probe = resources.enter_context(Probe(int(state["Pid"]), q))
+            probe = resources.enter_context(Probe(int(state["Pid"]), q, translations=args.translations))
         path = (Path(folder).resolve() / "screen.ppm").as_posix()
 
         def sample():
@@ -238,29 +334,39 @@ def main():
         rpc("screen.unlock")
         rpc("input.button", {"name": "home"})
         time.sleep(3)
-        content, moved = calibrate(rpc, q, sample)
-        reference = reset(rpc, sample)
+        if args.button:
+            content, moved = calibrate_control(rpc, q, sample, args.app, args.button)
+            if args.app == "notes":
+                moved = MenuPattern(moved, path)
+        else:
+            content, moved = calibrate(rpc, q, sample)
+        reference = reset(rpc, sample, args.app)
         if content.score(reference) >= 0.4 or moved.score(reference) >= 0.4:
             raise RuntimeError("Indistinct Home Screen")
-        warmup = trial(q, sample, args.icon, content, moved,
-                       lambda frame: bench.changed_fraction(reference, frame), probe)
+
+        def attempt(home):
+            return trial(q, sample, args.icon, content, moved,
+                         lambda frame: bench.changed_fraction(home, frame), probe, button=args.button)
+
+        warmup = attempt(reference)
         print("Warm-up", warmup, flush=True)
-        if warmup["scroll_confirmed_s"] is None:
+        response = "button_confirmed_s" if args.button else "scroll_confirmed_s"
+        if warmup[response] is None:
             raise RuntimeError("Calibration failed. Check icon location and app state.")
         for arm in args.order:
             with trial_placement(int(state["Pid"]), arm, q):
-                home = reset(rpc, sample)
+                home = reset(rpc, sample, args.app)
                 if (not same_icon(reference, home, args.icon)
                         or bench.changed_fraction(reference, home) > 0.04):
                     raise RuntimeError("Home Screen changed before icon tap")
-                result = trial(q, sample, args.icon, content, moved,
-                               lambda frame: bench.changed_fraction(home, frame), probe)
+                result = attempt(home)
             rows.append(dict(mode=MODES[arm], **result))
             print({k: v for k, v in rows[-1].items() if k != "phases"}, flush=True)
-            doc = dict(order=args.order, settle=args.settle, warmup=warmup, rows=rows, summary=summary(rows))
+            doc = dict(app=args.app, order=args.order, settle=args.settle, translations=args.translations,
+                       warmup=warmup, rows=rows, summary=summary(rows, response))
             args.out.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
             if result["content_s"] is None:
-                raise RuntimeError("Settings content unconfirmed. Check the phone before more taps.")
+                raise RuntimeError("App content unconfirmed. Check the phone before more taps.")
     print(doc["summary"])
 
 

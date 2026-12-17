@@ -6,6 +6,8 @@ work=${1:-"$lite/.build/pair"}
 jobs=${JOBS:-8}
 fixed_tlb=${LITE_BUILD_FIXED_TLB:-0}
 stages=${LITE_BUILD_STAGES:-0}
+timing=${LITE_BUILD_TRANSLATION_TIME:-0}
+[[ $timing == 0 || $timing == 1 ]] || { echo 'Expected LITE_BUILD_TRANSLATION_TIME=0 or 1' >&2; exit 1; }
 lazy_code=${LITE_BUILD_LAZY_CODE:-0}
 [[ $lazy_code == 0 || $lazy_code == 1 ]] || { echo 'Expected LITE_BUILD_LAZY_CODE=0 or 1' >&2; exit 1; }
 [[ $stages == 0 || $stages == 1 ]] || { echo 'Expected LITE_BUILD_STAGES=0 or 1' >&2; exit 1; }
@@ -55,6 +57,9 @@ build_one reference
 git -C "$cpu" apply "$lite/native/precise-flags.patch" "$lite/native/tlb-index.patch"
 git -C "$cpu" apply "$lite/native/compact-tb.patch"
 git -C "$cpu" apply "$lite/native/dispatch-cache.patch"
+if [[ $timing == 1 ]]; then
+    git -C "$cpu" apply "$lite/native/translation-time.patch"
+fi
 if [[ $fixed_tlb == 1 ]]; then
     git -C "$cpu" apply "$lite/native/fixed-tlb.patch"
 fi
@@ -68,8 +73,12 @@ if [[ $stages == 1 ]]; then
     cp "$lite/tests/frames/stages.rs" "$renderer/crates/reims-vgpu-vulkan/src/lite_stages.rs"
 fi
 build_one candidate
+arena_args=()
+if [[ $timing == 1 ]]; then
+    arena_args+=(--translations)
+fi
 python -B "$lite/tests/tcg/arena.py" reference/qemu-system-aarch64.exe \
-    candidate/qemu-system-aarch64.exe
+    candidate/qemu-system-aarch64.exe "${arena_args[@]}"
 python -B "$lite/tests/tcg/bench.py" reference/qemu-system-aarch64.exe \
     --candidate-exe candidate/qemu-system-aarch64.exe --profile combined --rounds 2 --samples 2
 python -B "$lite/tests/tcg/bench.py" reference/qemu-system-aarch64.exe \

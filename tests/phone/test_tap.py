@@ -122,6 +122,55 @@ class TapTest(unittest.TestCase):
             self.assertIsNone(result["content_s"])
             self.assertIsNone(result["scroll_confirmed_s"])
 
+    def test_control_match_rejects_unchanged_and_dimmed_detail(self):
+        reference = frame(50)
+        with self.assertRaises(ValueError):
+            tap.button_pattern(reference, reference)
+        dimmed = (*reference[:2], tuple(bytes(v // 2 for v in c) for c in reference[2]))
+        with self.assertRaises(ValueError):
+            tap.button_pattern(reference, dimmed)
+        after = frame(20)
+        target = tap.button_pattern(reference, after)
+        self.assertEqual(target.score(reference), 0)
+        self.assertEqual(target.score(after), 1)
+        with self.assertRaises(ValueError):
+            tap.Pattern(reference, (.7, .2))
+
+    def test_menu_alignment_requires_one_small_global_offset(self):
+        import tempfile
+        from pathlib import Path
+        first, after = frame(50), frame(20)
+        w, h, channels = after
+        stride = (3 * w + 3) & ~3
+        blank = (w, h, (bytes([250]) * len(channels[0]),) * 3)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "sample.ppm")
+            target = tap.MenuPattern(tap.button_pattern(first, after), path)
+            for split, dx, expected in [(False, -3, True), (False, 3, True),
+                                        (False, 5, False), (True, 3, False)]:
+                rgb = bytearray([250]) * (stride * h)
+                for i, value in enumerate(channels[0]):
+                    if value != 250:
+                        y, x = divmod(i, (w+7)//8)
+                        shift = -dx if split and x < 52 else dx
+                        pos = 8 * y * stride + 3 * (8 * x + shift)
+                        rgb[pos:pos+3] = bytes([value])*3
+                path.write_bytes(f"P6\n{w} {h}\n255\n".encode() + rgb)
+                self.assertEqual(target.score(blank) >= .8, expected)
+
+    def test_control_press_only_after_recognizable_app(self):
+        from unittest.mock import Mock, call
+        for seen in (True, False):
+            q = Mock()
+            with patch.object(tap, "wait_match", side_effect=[12 if seen else None, 13]), \
+                    patch.object(tap.time, "monotonic", return_value=10), patch.object(tap.time, "sleep"):
+                result = tap.trial(q, None, (.1, .3), None, None, button=(.8, .2))
+            expected = [call(.1, .3, True), call(.1, .3, False)]
+            if seen:
+                expected.extend([call(.8, .2, True), call(.8, .2, False)])
+            self.assertEqual(q.touch.call_args_list, expected)
+            self.assertEqual(result["button_confirmed_s"], 3 if seen else None)
+
     def test_count_missed_input(self):
         data = [dict(mode="original", change_s=t, content_s=t, scroll_confirmed_s=s)
                 for t, s in [(2, None), (4, 5), (None, None)]]
