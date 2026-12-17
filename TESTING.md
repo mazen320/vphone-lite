@@ -1,5 +1,11 @@
 # How to evaluate vphone lite
 
+## Hands-on validation
+
+On 17 December 2026 we created an iPhone 16 with iOS 27.0.1 on one Windows 11 PC. The dedicated Ubuntu 26.04 WSL 2 builder started on an HDD and moved to an NVMe drive before restore. The first restore lost its virtual USB connection during sealing. The retry succeeded. The builder completed through step 5 with v0.5.43. Step 6 used the updated v0.5.50 tools and a fix for the upstream builder's implicit iPhone 16 model. A clean start-to-finish v0.5.50 build still needs testing.
+
+The verified NTFS phone used 17,500,733,440 allocated bytes before first boot. The guest reported setup and migration complete in 686 seconds. We confirmed the Home Screen and Settings, launched apps, sent touch input, shut down normally and restarted this phone repeatedly. [Measurements and caveats](tests/phone/RESULTS.md) cover the official engine, experimental builds and a CPU-constrained run. A lower core count on this PC cannot establish compatibility on a separate 16 GB laptop.
+
 ## Automated checks
 
 Run `.\build.ps1 -Test` in Windows PowerShell on an x64 development PC. For the real extractor test add `-Installer` and the path to the pinned v0.5.50 installer. The local test treats the installer as data. It never creates a WSL distribution.
@@ -7,10 +13,10 @@ Run `.\build.ps1 -Test` in Windows PowerShell on an x64 development PC. For the 
 | Area | Evidence | Remaining uncertainty |
 | --- | --- | --- |
 | Windows interface | [Window rendering](tests/Smoke.cs) at two widths, screen overflow, folder validation and error handling | Touch, screen reader navigation, high DPI and display scaling |
-| Platform | [Host and phone checks](tests/ChecksTest.cs) and [isolated Vulkan probe](tests/VulkanTest.cs) | Real graphics rendering and driver behavior under load |
+| Platform | [Host and phone checks](tests/ChecksTest.cs) and [isolated Vulkan probe](tests/VulkanTest.cs) | Other GPU families and sustained loads |
 | Runtime | [Extractor tests](engine/tests/cli.rs), exact manifest comparison, rejection of changed files | Long-running compatibility and upstream updates |
-| Maker | [Synthetic copies](maker/test_copy_phone.py), free-space limits, cancellation, hash verification and guarded publishing | Full Ubuntu installation, restore, peak storage and real transfer time |
-| Launch | The Windows push workflow runs the official script with a recording executable and a synthetic folder. Separately it runs the compact QEMU binary, checks the phone machine type and compares two cache sizes without a guest. | Real guest boot, session controls and speed |
+| Maker | [Synthetic copies](maker/test_copy_phone.py), free-space limits, cancellation, hash verification and guarded publishing | Recovery across all setup steps and peak storage |
+| Launch | Windows CI checks the launch arguments, compact QEMU machine type and two cache sizes without a guest. | Sound, lock and wake, multi-hour sessions, other hardware |
 
 [Windows CI](.github/workflows/windows.yml) restricts steps that run upstream code to pushes and manual runs. To repeat the isolated cache comparison after verified extraction, use PowerShell 7.2+ and run `.\tests\CacheProbe.ps1 -Runtime '<verified runtime directory>'`. Each process pauses without booting a guest. Private bytes are a commitment measurement. Working set reports resident pages at that instant.
 

@@ -13,7 +13,7 @@ python -B tests/phone/measure.py --checkout .build/vphone-windows --vm 'F:\TestP
 
 The script checks the registered Windows process, start time, folder and ports. It uses the local upstream client to sample when each app appears and settles. It drags in Settings for 12 seconds. The first reporting interval with guest and window activity can include the previous idle gap, so measurements start with the next interval. All subsequent stalls count. The JSON contains timings and aggregate counters. Screens sampled for app timing live only in a temporary folder during the test. Treat outputs as private until reviewed. A static screen or missing frames calls for inspection before using the result.
 
-For an exploratory scheduling comparison on a processor with two unequal L3 groups, run `python -B tests/phone/topology.py` and use `--order 01101001` in the measurement command. A zero preserves the original scheduling. A one temporarily restricts this emulator to the larger cache group, if it has at least eight fast physical cores and is within its allowed mask. Normal exits and exceptions restore the mask. Forced termination may leave that one process restricted until the phone shuts down. Never apply a topology result to an untested processor family.
+For a scheduling comparison on a processor with two unequal L3 groups, **uncheck Keep the phone on the CPU cores with more L3 cache before launching**. Allow Windows to use all cores. Run `python -B tests/phone/topology.py` and use `--order 01101001` in the measurement command. A zero preserves the launch mask, so `000` on a pinned phone remains pinned. A one temporarily restricts the emulator to the larger cache group, if it has at least eight fast physical cores and is a strict subset of the allowed mask. Normal exits and exceptions restore the mask. Forced termination may leave that one process restricted until the phone shuts down. Never apply a topology result to an untested processor family.
 
 For a rendering or translator comparison use the same all-zero order across fresh boots, vary one launch setting at a time and alternate which build goes first. Keep cold and warmed runs separate. Count failed launches. The 95th percentile of the **largest gap in each reporting interval** is a stutter indicator, not a per-frame percentile. Guest and window FPS can differ. See [the frame log parser](../graphics/README.md).
 
@@ -24,3 +24,15 @@ The harness rejects failed QMP commands, including touch events and screen captu
 Use `--jit` to capture translated bytes, block count and cache flush count after settling and again at the end. QEMU walks all blocks, so the query can pause the guest. Compare flush-count changes over the same workload. A flush can have other causes besides memory pressure.
 
 Optional `REIMS_VGPU_WORK_COUNTS=1` can quantify work such as shader-cache reads. Collect those diagnostics separately. Enabling counters can change timing.
+
+## Comparing storage
+
+The harness reads QMP `query-blockstats` around each launch and drag. The `io` field contains byte counts, operation counts and accumulated request times across guest-facing block devices. Backing layers are excluded to avoid double-counting. The counters include background guest traffic. Overlapping operations can add up to more time than elapsed. They do not capture all host I/O, Windows paging or physical drive latency.
+
+To compare local SSDs separately, pass existing writable test directories to `StorageProbe.ps1`. Run outside timed guest trials. It creates a unique 256 MiB file on each drive, writes pseudorandom data and requests deletion on close. Each pass uses unbuffered Windows reads with one request outstanding. It returns the median of three sequential passes with 1 MiB reads and the median and 95th percentile of 12,288 random 4 KiB reads. The drive's own cache can affect a short test. No administrator rights are needed for a writable local directory.
+
+```powershell
+.\tests\phone\StorageProbe.ps1 -Directory @('C:\Test', 'E:\Test', 'F:\Test')
+```
+
+Read [the first hardware results and caveats](RESULTS.md).

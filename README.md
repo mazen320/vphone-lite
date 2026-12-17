@@ -2,23 +2,31 @@
 
 A smaller Windows launcher for [vphone-windows](https://github.com/atomsprout/vphone-windows). Check your PC, open an existing virtual phone, or set up a new one with a guided installer.
 
-**[Download for Windows x64](https://github.com/mazen320/vphone-lite/releases/download/v0.1.0-preview.1/vphone-lite-windows-x64.zip)** · [Release notes and SHA-256](https://github.com/mazen320/vphone-lite/releases/tag/v0.1.0-preview.1) · [Windows tests](https://github.com/mazen320/vphone-lite/actions/workflows/windows.yml)
+**[Download for Windows x64](https://github.com/mazen320/vphone-lite/releases/download/v0.2.0-preview.1/vphone-lite-windows-x64.zip)** · [Release notes and SHA-256](https://github.com/mazen320/vphone-lite/releases/tag/v0.2.0-preview.1) · [Windows tests](https://github.com/mazen320/vphone-lite/actions/workflows/windows.yml)
 
 ![The vphone lite start screen has options to create a phone, open an existing folder or check this PC](assets/welcome.png)
 
-**Preview 0.1 is unsigned.** Tests cover the Windows interface, runtime preparation, emulator startup without a guest and synthetic phone copies. Full WSL creation, iOS boot, graphics and in-phone performance still need testing. Back up your phone before trying the preview. No Apple software or phone image is included.
+**Preview 0.2 is unsigned.** We created an iPhone 16 in WSL, booted iOS 27.0.1 and tested app launches and scrolling on one Windows 11 PC with a Ryzen 9 9950X3D and an RTX 3080. The first boot took about 11 minutes. [Test coverage and limits](TESTING.md). Back up your phone before trying the preview. No Apple software or phone image is included.
 
 ## Getting started
 
 1. Extract the **whole ZIP** to a folder you trust. Keep the two EXE files and the `maker` folder together. Open **VPhoneLite.exe**.
 2. Select **Check this PC**. Aim for Windows 11 x64, at least 16 GB of memory, an SSD and a Vulkan-capable graphics driver. The check can detect driver features but cannot guarantee the phone will render.
-3. Pick a path below. You can also choose **Runtime** to prepare the emulator separately or use an existing copy of the [exact v0.5.43 installer](https://github.com/atomsprout/vphone-windows/releases/tag/v0.5.43).
+3. Pick a path below. You can also choose **Runtime** to prepare the emulator separately or use an existing copy of the [exact v0.5.50 installer](https://github.com/atomsprout/vphone-windows/releases/tag/v0.5.50).
 
 ### I already have a phone
 
 Shut down the phone before backing it up. Open **Open a phone folder** and select the folder containing `Disk.img`, `config.plist`, `ecid`, `nvram.bin` and the boot files. A disk image alone is insufficient. Choose a trusted local folder without square brackets. Review the graphics and memory settings, then launch. **WSL is unnecessary for this path.** The emulator will write to the selected phone.
 
-Leave the translation cache on **Automatic** to take current memory pressure into account. **Low memory** selects 2 GiB. **Original** passes control back to vphone-windows. A small cache can cause pauses as translations are rebuilt. Try **safe graphics** if you see rendering problems. Shut down from the phone window before restarting Windows.
+Leave the translation cache on **Automatic**. Lite checks free RAM and Windows commit headroom again just before launch. It picks a 2–8 GiB cache in 1 GiB steps up to the amount shown. **Low memory** selects 2 GiB. **Original** passes control back to vphone-windows. A small cache can cause pauses as translations are rebuilt. Shut down from the phone window before restarting Windows.
+
+### Smoother scrolling and app switching
+
+Start with **Standard** graphics. Turn on **Show frame rates in this launcher** to see how often iOS updates its display, how often Windows presents a frame and the longest gap in the last interval. A still screen can show zero. Wait a few minutes after first boot for indexing to settle before comparing modes.
+
+If the same animation keeps stuttering, try **Extended cache**. It retains up to 512 released Vulkan pipelines for reuse, which costs memory. **Safe graphics** works around some driver incompatibilities. Shut down the phone between comparisons. No profile changes your system-wide graphics settings.
+
+If you see **Keep the phone on the CPU cores with more L3 cache**, try it with Standard graphics first. Lite preselects it only on a Ryzen 9 9950X3D with 16 physical cores detected and 16 hardware threads in the larger cache group. In [two comparisons](tests/phone/RESULTS.md) the phone opened apps sooner and scrolled faster using eight physical cores sharing 96 MiB of L3. Uncheck it to use normal Windows scheduling. Other workloads may benefit from more cores.
 
 ### I need a new phone
 
@@ -36,9 +44,9 @@ Starting creation installs a dedicated Ubuntu 26.04 distribution called `vphone-
 
 ## What gets smaller
 
-The launcher ZIP is about **219 KiB**. On first use it fetches the **78.4 MiB** Windows installer directly from upstream, unless you select a local copy. The Rust helper checks its SHA-256 and reads it as data. It removes debugging information from the emulator locally and verifies every resulting file before use. The other 194 application files are unchanged.
+The launcher ZIP is about **224 KiB**. On first use it fetches the **78.4 MiB** Windows installer directly from upstream, unless you select a local copy. The Rust helper checks its SHA-256 and reads it as data. It removes debugging information from the emulator locally and verifies every resulting file before use. The other 194 application files are unchanged.
 
-| Measured file sizes | Upstream 0.5.43 | Lite |
+| Measured file sizes | Upstream 0.5.50 | Lite |
 | --- | ---: | ---: |
 | QEMU executable | 376.5 MiB | 92.5 MiB |
 | All 195 runtime files, including QEMU | 456.3 MiB | 172.3 MiB |
@@ -49,9 +57,21 @@ That saves **284 MiB (62.2%)** on the Windows runtime. These totals exclude the 
 
 **Phone copies.** Lite skips zero-filled 1 MiB blocks on sparse NTFS and checks the copy against SHA-256 before making the new phone available. When free space permits, it skips a preliminary full disk scan. [Synthetic copy measurements and limitations](maker/README.md#synthetic-transfer-check) are available.
 
+## Emulator experiments
+
+The public ZIP uses the verified upstream emulator. [Build a native preview](native/README.md) to test the ARM64 translator and renderer changes individually. [Windows native checks](https://github.com/mazen320/vphone-lite/actions/workflows/native.yml) build both versions against the same source revisions.
+
+| Experiment | What the isolated test measured |
+| --- | --- |
+| [ARM64 conditional branches](tests/tcg/README.md) | 17.5% less elapsed time on a branch-heavy loop and 3.2% more on a mixed workload. Every run checks memory, condition flags and exception state. |
+| [Vulkan pipeline retention](tests/graphics/README.md) | 24.6% less time revisiting 384 states in an offscreen test. A smaller 128-state workload was slower. |
+| [Shader metadata cache](tests/graphics/README.md) | 78.8% less time in a separate 384-state comparison that held pipeline retention at 512. Matching pixel checksums passed. |
+
+These tests isolate different types of work. Their percentages cannot be added together or converted into an iOS speedup. Use the [phone benchmark](tests/phone/README.md) to compare actual app launches and scrolling. The [architecture proposal](native/ARCHITECTURE.md) explains how to test a second translation tier and prioritize graphics work during interaction.
+
 ## Troubleshooting
 
-- **Missing or changed runtime files** — Close the phone. Move only the `runtime-0.5.43` subfolder out of `%LOCALAPPDATA%\VPhoneLite` and use **Runtime** to prepare it again. Your phones and builder may share the parent folder. Leave them in place.
+- **Missing or changed runtime files** — Close the phone. Move only the `runtime-0.5.50` subfolder out of `%LOCALAPPDATA%\VPhoneLite` and use **Runtime** to prepare it again. Your phones and builder may share the parent folder. Leave them in place.
 - **Setup stopped** — Check **View setup log**, or open `%LOCALAPPDATA%\VPhoneLite\make.log`. If Ubuntu registration was interrupted before the ownership marker was written, Lite will refuse to reuse the distribution. Check the registered location and ownership before trying to recover it.
 - **The phone window never appears** — Check `qemu.err.log` in the phone folder. Close any other vphone session. The original phone window and its update checks come from upstream. Lite uses a pinned version.
 - **Reporting issues** — Include the preview version, Windows version, GPU and last completed step. Remove personal paths and identifiers. Keep phone images, firmware, full logs and memory dumps private.
@@ -62,7 +82,7 @@ Use Windows x64, Windows PowerShell 5.1, the built-in .NET Framework 4.8 compile
 
 ```powershell
 .\build.ps1 -Test
-.\build.ps1 -Test -Installer .\vphone-windows-0.5.43-setup.exe
+.\build.ps1 -Test -Installer .\vphone-windows-0.5.50-setup.exe
 ```
 
 The second command adds integration checks with a local installer. The ZIP and checksum appear in `dist`. [Windows CI](.github/workflows/windows.yml) also checks the compact emulator and runs the cache test with PowerShell 7. See the [verification plan](TESTING.md) for what remains.
@@ -73,6 +93,6 @@ The [daily upstream check](UPSTREAM.md) compares official releases, the app sour
 
 ## Credits and license
 
-This independent project builds on [atomsprout/vphone-windows](https://github.com/atomsprout/vphone-windows) and its contributors. The native Windows interface uses C# and WPF. The extraction and integrity engine uses Rust. The maker adapts upstream PowerShell and uses Python inside WSL.
+This independent project builds on [atomsprout/vphone-windows](https://github.com/atomsprout/vphone-windows) and its contributors. The native Windows interface uses C# and WPF. The extraction and integrity engine uses Rust. The maker adapts upstream PowerShell and uses Python inside WSL. [Native patch sources and licenses](native/README.md#source-notices) cover the QEMU C code and the Rust graphics backend.
 
 [MIT license](LICENSE) · [Upstream maker license](maker/LICENSE.upstream) · [Rust dependency notices](engine/THIRD_PARTY.txt). The separately downloaded runtime includes its own notices. This project is unaffiliated with Apple or the upstream maintainers.

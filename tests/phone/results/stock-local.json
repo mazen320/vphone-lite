@@ -1,0 +1,303 @@
+{
+  "order": "000",
+  "seconds": 12,
+  "settle": 180,
+  "warmup": {
+    "launch": [
+      {
+        "app": "com.apple.Preferences",
+        "rpc": 3.63,
+        "appeared": 3.27,
+        "settled": 3.44,
+        "cpu_s": 11.7656,
+        "terminate_error": false
+      },
+      {
+        "app": "com.apple.mobilecal",
+        "rpc": 3.7,
+        "appeared": 3.0,
+        "settled": 3.24,
+        "cpu_s": 10.8281,
+        "terminate_error": false
+      },
+      {
+        "app": "com.apple.mobilenotes",
+        "rpc": 3.45,
+        "appeared": 2.78,
+        "settled": 2.98,
+        "cpu_s": 6.7812,
+        "terminate_error": false
+      }
+    ],
+    "scroll": {
+      "port": 0,
+      "guest": {
+        "samples": 10,
+        "mean_fps": 96.52,
+        "median_fps": 97.45,
+        "lowest_fps": 89.9,
+        "p95_interval_max_gap_ms": 125.3,
+        "longest_gap_ms": 125.3,
+        "intervals_gap_over_50ms": 10,
+        "intervals_with_gap": 10
+      },
+      "window": {
+        "samples": 10,
+        "mean_fps": 96.52,
+        "median_fps": 97.45,
+        "lowest_fps": 89.9,
+        "p95_interval_max_gap_ms": 125.3,
+        "longest_gap_ms": 125.3,
+        "intervals_gap_over_50ms": 10,
+        "intervals_with_gap": 10
+      },
+      "window_gpu": {
+        "samples": 10,
+        "mean_of_interval_means_ms": 0.841,
+        "max_ms": 7.86
+      },
+      "work_reports": 0,
+      "work_deltas_all_devices": null,
+      "input_events": 913,
+      "cores": 3.188,
+      "changed_fraction": 0.2651
+    }
+  },
+  "rows": [
+    {
+      "mode": "original",
+      "launch": [
+        {
+          "app": "com.apple.Preferences",
+          "rpc": 3.75,
+          "appeared": 2.94,
+          "settled": 3.34,
+          "cpu_s": 8.7812,
+          "terminate_error": false
+        },
+        {
+          "app": "com.apple.mobilecal",
+          "rpc": 3.97,
+          "appeared": 3.29,
+          "settled": 3.59,
+          "cpu_s": 8.4375,
+          "terminate_error": false
+        },
+        {
+          "app": "com.apple.mobilenotes",
+          "rpc": 4.02,
+          "appeared": -1,
+          "settled": -1,
+          "cpu_s": -1,
+          "terminate_error": false
+        }
+      ],
+      "scroll": {
+        "port": 0,
+        "guest": {
+          "samples": 11,
+          "mean_fps": 86.0,
+          "median_fps": 85.9,
+          "lowest_fps": 72.0,
+          "p95_interval_max_gap_ms": 88.6,
+          "longest_gap_ms": 88.6,
+          "intervals_gap_over_50ms": 11,
+          "intervals_with_gap": 11
+        },
+        "window": {
+          "samples": 11,
+          "mean_fps": 86.0,
+          "median_fps": 85.9,
+          "lowest_fps": 72.0,
+          "p95_interval_max_gap_ms": 88.6,
+          "longest_gap_ms": 88.6,
+          "intervals_gap_over_50ms": 11,
+          "intervals_with_gap": 11
+        },
+        "window_gpu": {
+          "samples": 11,
+          "mean_of_interval_means_ms": 0.888,
+          "max_ms": 8.59
+        },
+        "work_reports": 0,
+        "work_deltas_all_devices": null,
+        "input_events": 916,
+        "cores": 2.817,
+        "changed_fraction": 0.2862
+      }
+    },
+    {
+      "mode": "original",
+      "launch": [
+        {
+          "app": "com.apple.Preferences",
+          "rpc": 3.58,
+          "appeared": 2.9,
+          "settled": 3.18,
+          "cpu_s": 7.5,
+          "terminate_error": false
+        },
+        {
+          "app": "com.apple.mobilecal",
+          "rpc": 3.59,
+          "appeared": 2.96,
+          "settled": 5.42,
+          "cpu_s": 14.9688,
+          "terminate_error": false
+        },
+        {
+          "app": "com.apple.mobilenotes",
+          "rpc": 3.59,
+          "appeared": -1,
+          "settled": -1,
+          "cpu_s": -1,
+          "terminate_error": false
+        }
+      ],
+      "scroll": {
+        "port": 0,
+        "guest": {
+          "samples": 11,
+          "mean_fps": 81.83,
+          "median_fps": 80.9,
+          "lowest_fps": 78.0,
+          "p95_interval_max_gap_ms": 93.9,
+          "longest_gap_ms": 93.9,
+          "intervals_gap_over_50ms": 11,
+          "intervals_with_gap": 11
+        },
+        "window": {
+          "samples": 11,
+          "mean_fps": 81.83,
+          "median_fps": 80.9,
+          "lowest_fps": 78.0,
+          "p95_interval_max_gap_ms": 93.8,
+          "longest_gap_ms": 93.8,
+          "intervals_gap_over_50ms": 11,
+          "intervals_with_gap": 11
+        },
+        "window_gpu": {
+          "samples": 11,
+          "mean_of_interval_means_ms": 1.055,
+          "max_ms": 8.95
+        },
+        "work_reports": 0,
+        "work_deltas_all_devices": null,
+        "input_events": 918,
+        "cores": 2.966,
+        "changed_fraction": 0.2924
+      }
+    },
+    {
+      "mode": "original",
+      "launch": [
+        {
+          "app": "com.apple.Preferences",
+          "rpc": 3.83,
+          "appeared": 2.89,
+          "settled": 3.3,
+          "cpu_s": 7.7656,
+          "terminate_error": false
+        },
+        {
+          "app": "com.apple.mobilecal",
+          "rpc": 5.61,
+          "appeared": 4.5,
+          "settled": 4.85,
+          "cpu_s": 12.4062,
+          "terminate_error": false
+        },
+        {
+          "app": "com.apple.mobilenotes",
+          "rpc": 5.0,
+          "appeared": 4.06,
+          "settled": 4.39,
+          "cpu_s": 10.0469,
+          "terminate_error": false
+        }
+      ],
+      "scroll": {
+        "port": 0,
+        "guest": {
+          "samples": 11,
+          "mean_fps": 79.27,
+          "median_fps": 76.0,
+          "lowest_fps": 71.1,
+          "p95_interval_max_gap_ms": 88.0,
+          "longest_gap_ms": 88.0,
+          "intervals_gap_over_50ms": 10,
+          "intervals_with_gap": 11
+        },
+        "window": {
+          "samples": 11,
+          "mean_fps": 79.27,
+          "median_fps": 76.0,
+          "lowest_fps": 71.1,
+          "p95_interval_max_gap_ms": 88.0,
+          "longest_gap_ms": 88.0,
+          "intervals_gap_over_50ms": 10,
+          "intervals_with_gap": 11
+        },
+        "window_gpu": {
+          "samples": 11,
+          "mean_of_interval_means_ms": 1.043,
+          "max_ms": 40.21
+        },
+        "work_reports": 0,
+        "work_deltas_all_devices": null,
+        "input_events": 916,
+        "cores": 2.939,
+        "changed_fraction": 0.2921
+      }
+    }
+  ],
+  "summary": {
+    "original": {
+      "rounds": 3,
+      "launches": 9,
+      "terminate_errors": 0,
+      "scroll_events": 916,
+      "scroll_cores": 2.939,
+      "appeared": 2.96,
+      "appeared_missing": 2,
+      "settled": 3.59,
+      "settled_missing": 2,
+      "cpu_s": 8.781,
+      "cpu_s_missing": 2,
+      "apps": {
+        "com.apple.Preferences": {
+          "appearances": 3,
+          "median_s": 2.9
+        },
+        "com.apple.mobilecal": {
+          "appearances": 3,
+          "median_s": 3.29
+        },
+        "com.apple.mobilenotes": {
+          "appearances": 1,
+          "median_s": 4.06
+        }
+      },
+      "guest_mean_fps": 81.83,
+      "guest_p95_interval_max_gap_ms": 88.6,
+      "guest_lowest_fps": 72.0,
+      "window_mean_fps": 81.83,
+      "window_p95_interval_max_gap_ms": 88.6,
+      "window_lowest_fps": 72.0
+    }
+  },
+  "jit": {
+    "before": {
+      "used_bytes": 3622634335,
+      "capacity": 4294598656,
+      "blocks": 6523298,
+      "flushes": 0
+    },
+    "after": {
+      "used_bytes": 3859651215,
+      "capacity": 4294598656,
+      "blocks": 6963467,
+      "flushes": 0
+    }
+  }
+}
