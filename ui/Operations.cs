@@ -91,7 +91,7 @@ namespace Lite {
             Header("IN PROGRESS",operation=="make"?"Creating your phone":operation=="launch"?"Launching your phone":"Preparing the runtime",
                 operation=="make"?"Completed setup steps can be reused if you need to stop.":"Each application file is verified before use.",null);
             current=Add(T("Preparing…",16,Ink,true),24);
-            bar=Add(new ProgressBar { Height=6,Foreground=B(Green),IsIndeterminate=true },14);
+            bar=Add(new ProgressBar { Height=6,Foreground=B(Accent),IsIndeterminate=true },14);
             secondary=Add(T("Please keep this window open.",14,Gray),12);
             cancel=Add(Btn("Cancel",Cancel),22);
             if(operation=="make")Add(Btn("View setup log",()=>{ if(File.Exists(rt.Log))Open(rt.Log);else Alert("The maker has not started yet."); }),10);
@@ -124,7 +124,7 @@ namespace Lite {
                     var session=new LaunchSettings(graphics,statistics,translator,rt.HasNative,localCpu);
                     await Task.Run(()=>rt.StartPhone(folder,cache,session,smallPhone));
                 }
-                if(operation!="runtime"){ phone=folder; Save("phone",phone); }
+                if(operation!="runtime")RememberPhone(folder);
             } catch(Exception ex) { error=ex; }
             finally {timer.Stop();busy=false;making=false;cancellation.Dispose();cancellation=null;}
             if(error!=null) {

@@ -1,6 +1,7 @@
 //! Optional Windows x64 renderer markers, enabled only in a test build.
 //! One QPC reading and a nonblocking slot reservation per marker. No frame content.
 //! Version 2 adds FIFO stages 10–12 to the original display and swapchain stages.
+//! Version 3 adds first encodes (13) and redraws (14) of a current guest frame.
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -95,6 +96,7 @@ pub(crate) fn install() {
     let version = match std::env::var("VPHONE_LITE_STAGES").as_deref() {
         Ok("1") => 1,
         Ok("2") => 2,
+        Ok("3") => 3,
         _ => return,
     };
     if RING.get_or_init(|| create(version)).is_some() {
@@ -106,7 +108,12 @@ fn record(stage: u8) {
     let Some(Some((_, ring))) = RING.get() else {
         return;
     };
-    if stage > 9 && ring.version == 1 {
+    let last = match ring.version {
+        1 => 9,
+        2 => 12,
+        _ => 14,
+    };
+    if stage > last {
         return;
     }
     let mut tick = 0;

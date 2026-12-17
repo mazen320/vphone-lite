@@ -4,6 +4,8 @@
 
 ## Single-bit branches
 
+Read the [generated code sizes and two batches of loop timings](BRANCHES.md) before interpreting the results.
+
 [bit_test.py](bit_test.py) checks all 64 bit positions, both branch senses, forward and backward displacements, isolated and inverted masks and the zero register. Each of 768 cases verifies the branch decision, NZCV and both halves of the input register or stack pointer. The two timed loops rotate a known value and checksum the fall-through additions.
 
 ```powershell

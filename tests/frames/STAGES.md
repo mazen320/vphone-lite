@@ -19,6 +19,17 @@ For each gap of at least 50 ms, the new columns split the old `before_request_us
 
 The first command offset is relative to the previous queue call. Only a single ordered set of markers with matching counts gets a full timing breakdown. Missing, repeated or overlapping stages leave blank durations. Other queues can run concurrently. A late command could reflect guest work, scheduling or earlier queued work. A marker timestamp cannot identify a guest CPU bottleneck on its own.
 
+## Separate first encodes from redraws
+
+With a fresh test process set `$env:VPHONE_LITE_STAGES = '3'` before launch. Keep frame statistics enabled. Run the same `--clocked --frames --stages` drags without screenshots or captures. Export with `python -B tests/frames/pacing.py top.json inset.json`. Use the file name as a short run label. The version 3 report contains all version 2 markers and two extra counters. Use the version 2 process when you need the separate `pipeline.py --fifo` breakdown.
+
+- A **first encode** records a successful encode when the renderer increments its host presentation counter for a newly signalled frame.
+- A **redraw** records another successful encode of an existing frame whose flag was already set. A missing source, rejected target or failed encode contributes neither marker. Offscreen encodes can contribute, so keep screendumps out of this test.
+
+The export divides each drag into scheduled seconds. It counts signals, first encodes, redraws, commits and presentation calls. Complete intervals belong to the second containing their end, even if they cross a boundary. The per-second silence includes time before the first and after the last event, clipped to the bucket. Empty seconds have one second of silence. A 120 Hz budget is about 8,333.33 µs. The over-budget count allows timestamps rounded to 8,334 µs. Check the 16,667 and 50,000 µs counts too.
+
+A new signal can reuse the same pixels. Several signals can coalesce before an encode. The host can also queue frames that never reach the screen. Treat each track as a separate measurement. Neither a high count nor a high refresh setting establishes 120 visually distinct frames per second.
+
 ## Make the test build
 
 Use the [native build instructions](../../native/README.md). From MSYS2 CLANG64, give the script a new folder without spaces. It applies [the renderer hooks](renderer.patch) to the pinned reims-vgpu source and adds the [Windows recorder](stages.rs) to the candidate only.

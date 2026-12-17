@@ -4,8 +4,6 @@ A smaller Windows launcher for [vphone-windows](https://github.com/atomsprout/vp
 
 **[Download for Windows x64](https://github.com/mazen320/vphone-lite/releases/download/v0.2.0-preview.3/vphone-lite-windows-x64.zip)** · [Release notes and SHA-256](https://github.com/mazen320/vphone-lite/releases/tag/v0.2.0-preview.3) · [Windows tests](https://github.com/mazen320/vphone-lite/actions/workflows/windows.yml)
 
-![The vphone lite start screen has options to create a phone, open an existing folder or check this PC](assets/welcome.png)
-
 **Preview 0.2 is unsigned.** We created an iPhone 16 in WSL, booted iOS 27.0.1 and tested app launches and scrolling on one Windows 11 PC with a Ryzen 9 9950X3D and an RTX 3080. The first boot took about 11 minutes. [Test coverage and limits](TESTING.md). Back up your phone before trying the preview. No Apple software or phone image is included.
 
 ## Getting started
@@ -16,7 +14,9 @@ A smaller Windows launcher for [vphone-windows](https://github.com/atomsprout/vp
 
 ### I already have a phone
 
-Shut down the phone before backing it up. Open **Open a phone folder** and select the folder containing `Disk.img`, `config.plist`, `ecid`, `nvram.bin` and the boot files. A disk image alone is insufficient. Choose a trusted local folder without square brackets. Review the graphics and memory settings, then launch. **WSL is unnecessary for this path.** The emulator will write to the selected phone.
+The launcher saves up to six recent folder paths locally. Choose a row to review settings. The × beside a phone removes its shortcut and leaves all files in place. A phone on a disconnected drive stays in the list. Reconnect its drive before opening it.
+
+Shut down the phone before backing it up. Drop a phone folder onto **Phones** or click **Open a phone folder**. Select the folder containing `Disk.img`, `config.plist`, `ecid`, `nvram.bin` and the boot files. A disk image alone is insufficient. Choose a trusted local folder without square brackets. Review the graphics and memory settings, then launch. **WSL is unnecessary for this path.** The emulator will write to the selected phone.
 
 Start with **Memory profile → Automatic**. Lite checks free RAM and Windows commit headroom again just before launch. It picks a 2–8 GiB translation cache in 1 GiB steps up to the amount shown. **Low memory** selects a 2 GiB cache. **Original** passes cache selection back to vphone-windows. All three keep the usual 8 GiB of guest RAM.
 
@@ -42,7 +42,7 @@ On eligible processors with two groups of six physical cores, **Use six guest CP
 
 ### I need a new phone
 
-Read [WSL setup](#wsl-setup) first. Choose **Create a phone**, select a model and check both folders before starting. The iPhone 16 preset has the lowest display workload of the three presets. Use a new, empty phone folder on a fixed local drive. You can place the builder on another drive. Keep its location for future builds.
+Read [WSL setup](#wsl-setup) first. Choose **New phone**, select a model and check both folders before starting. The iPhone 16 preset has the lowest display workload of the three presets. Use a new, empty phone folder on a fixed local drive. You can place the builder on another drive. Keep its location for future builds.
 
 - Allow several hours. Expect about 13–14 GB of firmware downloads depending on the model, plus Ubuntu and build tools. Only use software you have permission to use.
 - A fresh builder needs an initial 80 GiB allowance. The phone needs 32 GiB on sparse NTFS or 70 GiB elsewhere. On a single drive that means **112 GiB or 150 GiB free to start**. Those are planning thresholds. Actual peak use varies, and the disk can grow to 64 GiB. The maker checks again before copying.
@@ -56,7 +56,7 @@ Starting creation installs a dedicated Ubuntu 26.04 distribution called `vphone-
 
 ## What gets smaller
 
-The launcher ZIP is about **225 KiB**. On first use it fetches the **78.4 MiB** Windows installer directly from upstream, unless you select a local copy. The Rust helper checks its SHA-256 and reads it as data. It removes debugging information from the emulator locally and verifies every resulting file before use. The other 194 application files are unchanged.
+The launcher ZIP is about **230 KiB**. On first use it fetches the **78.4 MiB** Windows installer directly from upstream, unless you select a local copy. The Rust helper checks its SHA-256 and reads it as data. It removes debugging information from the emulator locally and verifies every resulting file before use. The other 194 application files are unchanged.
 
 | Measured file sizes | Upstream 0.5.50 | Lite |
 | --- | ---: | ---: |

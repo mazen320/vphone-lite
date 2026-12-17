@@ -53,6 +53,7 @@ jobs:
           python -B tests/frames/test_export.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/frames/test_pipeline.py -v
+          python -B tests/frames/test_pacing.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build the test-only Vulkan timing layer
         shell: pwsh

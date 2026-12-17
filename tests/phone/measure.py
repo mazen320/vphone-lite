@@ -216,7 +216,8 @@ def scroll(bench, report, q, pid, log, duration, clocked=False, frames=False, le
         if trace_stages:
             data["pipeline"] = stages.summarize(stages.snapshot(pid), first_stage, begin, finish,
                                                 trace, initial, leg_ms)
-            if not all(data["pipeline"]["counts"].values()):
+            # A new guest frame can be encoded every time. Zero redraws is valid.
+            if not all(n for key, n in data["pipeline"]["counts"].items() if key != "redraw"):
                 raise RuntimeError("Missing renderer stage. Check the developer build and frame statistics.")
             if moves is not None:
                 data["activity"] = moves.report(begin, data["pipeline"])

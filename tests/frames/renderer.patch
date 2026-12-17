@@ -26,6 +26,19 @@ index c039148..a55084c 100644
          // DATA_ADD coalesces: several signals, one handler call.
          match &*self.new_frame_event_source.lock() {
              Some(source) => source.merge(1),
+diff --git a/crates/reims-vgpu-core/src/display/render.rs b/crates/reims-vgpu-core/src/display/render.rs
+--- a/crates/reims-vgpu-core/src/display/render.rs
++++ b/crates/reims-vgpu-core/src/display/render.rs
+@@ -252,6 +252,9 @@ impl<P: Platform> DisplayCore<P> {
+             let host = self.host_present_count().wrapping_add(1);
+             self.props.set_host_present_count(host);
+             self.current_frame_encoded.store(true, Ordering::SeqCst);
++            crate::trace::lite_stage(13);
++        } else if g.current_frame.is_some() {
++            crate::trace::lite_stage(14);
+         }
+         Ok(true)
+     }
 diff --git a/crates/reims-vgpu-core/src/fifo/thread.rs b/crates/reims-vgpu-core/src/fifo/thread.rs
 --- a/crates/reims-vgpu-core/src/fifo/thread.rs
 +++ b/crates/reims-vgpu-core/src/fifo/thread.rs

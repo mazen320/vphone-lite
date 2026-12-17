@@ -11,7 +11,7 @@ namespace Lite {
     internal sealed partial class Launcher {
         static ComboBox Select(string name,string[] items,int value) {
             var box=new ComboBox {ItemsSource=items,SelectedIndex=value,MinHeight=36,Padding=new Thickness(10,6,10,6),
-                Background=Brushes.White,Foreground=B(Ink),VerticalContentAlignment=VerticalAlignment.Center};
+                VerticalContentAlignment=VerticalAlignment.Center};
             AutomationProperties.SetName(box,name);
             return box;
         }
@@ -22,7 +22,7 @@ namespace Lite {
         internal async void Computer() {
             ComputerHeader();
             int watch=page;
-            Add(T("Checking hardware and WSL…",14,Green,true),18);
+            Add(T("Checking hardware and WSL…",14,Accent,true),18);
             var gpu=Task.Run(()=>VulkanProbe.Check());
             var facts=await Task.Run(()=>Checks.Inspect(target??rt.Root));
             var result=await gpu;
@@ -41,7 +41,7 @@ namespace Lite {
             Notice(info);
             Banner(result.Replace("Vulkan devices: ","Vulkan on ").Replace("VK_EXT_external_memory_host present","host memory supported").Replace("VK_EXT_external_memory_host absent","host memory unavailable"),!result.Contains("memory_host present"));
             Add(T("This checks driver capabilities. Only a boot test can confirm that the phone renders correctly.",13,Gray),10);
-            Add(Btn("Check again",Computer),16);
+            Primary("Check again",Computer,"\uE72C");
         }
         void Notice(PcInfo pc) {
             if(pc.RamGiB>0 && pc.RamGiB<16) Banner("The project requires 16 GB of memory or more. This PC falls below that requirement.",true);
@@ -86,7 +86,7 @@ namespace Lite {
                 var selected=Pick("Choose a parent folder for the dedicated WSL builder.",Path.GetDirectoryName(builder));
                 if(selected!=null){build=Path.Combine(selected,"vphone-lite-wsl");Setup();}
             });
-            var label=Add(T("Checking space on your drives…",14,Green,true),15);
+            var label=Add(T("Checking space on your drives…",14,Accent,true),15);
             int watch=page;
             var vk=Task.Run(()=>VulkanProbe.Check());
             var pc=await Task.Run(()=>Checks.Inspect(current));
@@ -112,10 +112,10 @@ namespace Lite {
             Notice(pc);
             string gb=new[]{"13.5","14","13"}[model];
             Add(T("Setup downloads about "+gb+" GB from Apple, plus Ubuntu, tools"+(rt.Installed?".":" and the 78.4 MiB runtime.")+" It creates a dedicated WSL 2 environment.",13,Gray),14);
-            var start=Add(Btn("Start setup",()=>{
+            var start=Primary("Start setup",()=>{
                 Save("setup",current,builder,model.ToString());target=current;build=builder;
                 Operate("make",target,0);
-            },true),14);
+            },"\uE896");
             start.IsEnabled=pc.RamGiB<0 || pc.RamGiB>=16;
             if(target!=null || build!=null && !File.Exists(Setting("builder"))) Add(Btn("Reset selection",()=>{target=null;build=null;model=0;Save("setup");LoadChoices();Home();}),8);
         }
@@ -145,7 +145,7 @@ namespace Lite {
             return box;
         }
         internal void ShowReady(string path,PcInfo pc,long bytes) {
-            Header("PHONE FOLDER","Ready to launch",path,Home);
+            Header("PHONE FOLDER","Launch phone",path,Home);
             Space(6);
             string details=(pc.InheritedGuestLimit>0?"   ·   "+pc.InheritedGuestLimit+" CPUs":"")+
                 (bytes<0?"":String.Format("   ·   {0:0.0} GiB on disk",bytes/1073741824.0));
@@ -206,7 +206,9 @@ namespace Lite {
             var check=Add(new CheckBox{Content="Show frame rates in this launcher",IsChecked=statistics,VerticalContentAlignment=VerticalAlignment.Center},14);
             check.Click+=(s,e)=>statistics=check.IsChecked==true;
             Func<int> cache=()=>mode==2?0:mode==0?pc.CacheMiB:2048;
-            var warning=Banner("",true);
+            var warning=MessageBar("",true);
+            warning.Margin=new Thickness(0,0,0,12);
+            launchNotice.Content=warning;
             Func<int,string> displayMemory=mib=>mib<0?"Unknown":mib.ToString("N0")+" MiB";
             Action updateMemory=()=>{
                 phoneInfo.Text=(mode==3?"4":"8")+" GiB RAM"+details;
@@ -224,8 +226,8 @@ namespace Lite {
                 updateMemory();
             };
             updateMemory();
-            Add(Btn(rt.Installed?"Launch phone":"Download runtime (78.4 MiB) and launch",()=>
-                Operate("launch",path,cache()),true),16);
+            Primary(rt.Installed?"Launch phone":"Download (78.4 MiB) and launch",()=>
+                Operate("launch",path,cache()),"\uE768");
         }
     }
 }

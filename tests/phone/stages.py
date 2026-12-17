@@ -12,6 +12,9 @@ SIZE = HEADER.size + CAPACITY * RECORD.size
 NAMES = ("present", "ready", "signal", "callback", "acquire", "acquired",
          "committed", "scheduled", "returned")
 SCHEMAS = {1: NAMES, 2: NAMES + ("command", "dependencies", "enqueued")}
+# The host counts a first encode once per new-frame flag. An existing frame
+# can be encoded again. Neither marker implies a pixel change or scanout.
+SCHEMAS[3] = SCHEMAS[2] + ("first_encode", "redraw")
 
 
 def snapshot(pid):

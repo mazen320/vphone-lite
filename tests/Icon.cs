@@ -7,11 +7,11 @@ class IconGenerator {
     [STAThread] static void Main(){
         var pic=new DrawingVisual();
         using(var dc=pic.RenderOpen()){
-            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(8,50,46)),null,new Rect(0,0,96,96),22,22);
-            var pen=new Pen(new SolidColorBrush(Color.FromRgb(140,242,192)),10);
-            pen.StartLineCap=pen.EndLineCap=PenLineCap.Round;
-            pen.LineJoin=PenLineJoin.Round;
-            dc.DrawGeometry(null,pen,Geometry.Parse("M18,26 L41,72 L53,72 L78,20 M40,25 L48,41 L57,23"));
+            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(19,20,25)),null,new Rect(0,0,96,96),22,22);
+            dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(255,130,89)),null,
+                Geometry.Parse("M12,23 L30,23 46,57 64,17 84,17 54,79 38,79 Z"));
+            dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(255,190,153)),null,
+                Geometry.Parse("M38,23 L52,23 45,39 Z"));
         }
         var bmp=new RenderTargetBitmap(96,96,96,96,PixelFormats.Pbgra32);bmp.Render(pic);
         var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));

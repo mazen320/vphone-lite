@@ -25,7 +25,7 @@ namespace Lite {
         }
         void SessionStats(string folder) {
             var path=Path.Combine(folder,"qemu.err.log");
-            var rates=Add(T("Waiting for frame data…",15,Green,true),14);
+            var rates=Add(T("Waiting for frame data…",15,Accent,true),14);
             Add(T("Updates about once a second. A static screen can show zero frames.",13,Gray),4);
             int watch=page;
             var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};

@@ -171,8 +171,31 @@ namespace Lite {
                 var l=new Launcher(rt);
                 var pc=new PcInfo { Cpu="8 performance cores",Gpu="Vulkan graphics",RamGiB=32,
                     AvailableMiB=18000,CacheMiB=4096,FreeGiB=180,Sparse=true,Wsl="WSL 2",WslReady=true };
-                Render(l,"welcome",932,645);
+                Render(l,"welcome",886,559);
                 Render(l,"compact",710,475);
+                Expect(!l.RecentPhones().Any(),"Fresh install should not list a phone");
+                string last=Path.Combine(root,"Previous phone");
+                Directory.CreateDirectory(last);
+                File.WriteAllText(Path.Combine(last,"keep.txt"),"keep");
+                File.WriteAllText(Path.Combine(root,"phone.txt"),last);
+                var saved=new Launcher(rt);
+                Expect(saved.RecentPhones().SequenceEqual(new[]{last}),"Legacy phone setting");
+                saved.RememberPhone(last.ToUpperInvariant()+"\\");
+                saved.RememberPhone(@"D:\Phones\Work");
+                saved.RememberPhone("relative");
+                Expect(saved.RecentPhones().Length==2,"Deduplicate valid recent phones");
+                saved.Home();
+                Render(saved,"recents",886,559);
+                Render(saved,"recents-narrow",710,475);
+                saved.ForgetPhone(last);
+                Expect(File.ReadAllText(Path.Combine(last,"keep.txt"))=="keep","Removing a shortcut affected phone data");
+                for(int i=0;i<7;++i)saved.RememberPhone(@"D:\Offline\Device "+i);
+                var restored=new Launcher(rt);
+                var recent=restored.RecentPhones();
+                Expect(recent.SequenceEqual(Enumerable.Range(1,6).Reverse().Select(i=>@"D:\Offline\Device "+i)),
+                    "List must restore six distinct phones, newest first");
+                foreach(string folder in recent)restored.ForgetPhone(folder);
+                Expect(!new Launcher(rt).RecentPhones().Any(),"Removed phones reappeared");
                 Expect(Launcher.SavedFolder(@"D:\my phone") && !Launcher.SavedFolder(@"D:\") && !Launcher.SavedFolder(@"D:\foo\..\") && !Launcher.SavedFolder("relative"),"Remembered folder validation");
                 l.ShowComputer(pc,"Vulkan detected on test adapter (VK_EXT_external_memory_host present)");
                 Render(l,"computer",932,645);
@@ -189,14 +212,18 @@ namespace Lite {
                 Render(l,"launch-restricted",932,645);
                 var body=(StackPanel)l.Win.FindName("Body");
                 CheckMemoryAdvice();
-                Func<string> memoryWarning=()=>body.Children.OfType<Border>().Where(b=>b.Visibility==Visibility.Visible).Select(b=>b.Child)
-                    .OfType<TextBlock>().Select(t=>t.Text).FirstOrDefault()??"";
+                var notice=(ContentControl)l.Win.FindName("LaunchNotice");
+                Func<string> memoryWarning=()=>{
+                    var banner=notice.Content as Border;
+                    return banner==null || banner.Visibility!=Visibility.Visible ? "" : ((TextBlock)banner.Child).Text;
+                };
                 Expect(memoryWarning()=="","Unexpected warning with enough RAM and unknown commit");
                 pc.RamGiB=16; pc.AvailableMiB=12000; pc.CommitFreeMiB=22000; pc.CacheMiB=2048;
                 l.ShowReady(@"D:\Phones\iPhone 16",pc,18L<<30);
                 Render(l,"launch-low-memory",932,645);
                 Expect(memoryWarning().Contains("RAM") && memoryWarning().Contains("4 GiB phone"),"Low physical memory advice missing");
-                Expect(body.Children.OfType<Button>().Last().IsEnabled,"Memory warning blocked launch");
+                var action=(ContentControl)l.Win.FindName("Primary");
+                Expect(((Button)action.Content).IsEnabled,"Memory warning blocked launch");
                 var choices=body.Children.OfType<DockPanel>().SelectMany(row=>row.Children.OfType<ComboBox>()).ToArray();
                 Expect(choices.Length==(rt.HasNative?3:2),"CPU selector availability");
                 Expect(choices[0].SelectedIndex==0,"Advice changed the selected profile");
@@ -215,8 +242,11 @@ namespace Lite {
                     cpu.SelectedIndex=1;
                     Render(l,"launch-compact",932,645);
                     var scroll=(ScrollViewer)l.Win.FindName("Scroll");
-                    Expect(scroll.ScrollableHeight<1,"Launch button below the fold");
+                    Expect(scroll.ScrollableHeight<1,"Launch settings unexpectedly clipped");
                     Render(l,"launch-compact-narrow",710,475);
+                    var bounds=action.TransformToAncestor((Grid)l.Win.Content).TransformBounds(new Rect(action.RenderSize));
+                    Expect(bounds.Width>120 && bounds.Height>30 && bounds.Bottom<=475 && bounds.Right<=710,
+                        "Launch action must stay visible on a small display");
                     cpu.SelectedIndex=3;
                     Expect(cpu.SelectedIndex==3,"Missing call cache experiment");
                     graphics.SelectedIndex=2;
