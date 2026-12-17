@@ -32,6 +32,8 @@ If the same animation keeps stuttering, try **Extended cache**. It retains up to
 
 If you see **Keep the phone on the CPU cores with more L3 cache**, try it with Standard graphics first. Lite preselects it only on a Ryzen 9 9950X3D with 16 physical cores detected and 16 hardware threads in the larger cache group. In [two comparisons](tests/phone/RESULTS.md) the phone opened apps sooner and scrolled faster using eight physical cores sharing 96 MiB of L3. Uncheck it to use normal Windows scheduling. Other workloads may benefit from more cores.
 
+[Direct Settings icon tests](tests/phone/TAPS.md) on the 9950X3D also favored the larger cache group. In the 4 GiB profile with the original engine, recognizable Settings content appeared in 3.90 seconds with this placement and 4.69 seconds under normal scheduling. The experimental engine took 4.09 seconds with the same larger group.
+
 On eligible processors with two groups of six physical cores, **Use six guest CPUs on the cores with more L3 cache** is optional. When enabled, Lite assigns six virtual CPUs so the guest fits in the chosen group. If another program already limits the launcher to a subset of processor cores, Lite counts the available physical cores on supported non-hybrid systems. Four cores with eight hardware threads then get four guest CPUs. [Timing results and hardware limits](tests/frames/RESULTS.md).
 
 ### I need a new phone

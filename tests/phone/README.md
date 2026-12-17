@@ -48,6 +48,8 @@ Frame percentiles are means of per-drag percentiles. Long gaps per minute use th
 
 ## Home Screen tap test
 
+See [the first 36 measured Settings taps](TAPS.md).
+
 Use a dedicated unlocked test phone. Verify the center of the **Settings** icon on its first Home Screen. Supply that location as two fractions from 0 to 1, measured from the left edge and the top edge of the guest image. The tool taps the supplied location and drags within Settings. Keep other apps and alerts off the screen. Save your work before testing. The example prompts for your icon location to avoid assuming a particular layout.
 
 ```powershell
