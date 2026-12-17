@@ -50,7 +50,7 @@ Frame percentiles are means of per-drag percentiles. Long gaps per minute use th
 
 For the optional CPU placement experiment, start with the whole CPU mask available and the launcher's larger L3 option off. Both `tap.py` and `measure.py` accept arm 4 on the tested asymmetric eight-core groups. A 4 restricts only the eight application CPU threads to the larger L3 group. The process mask stays intact, so the SEP and graphics threads can use either group. A 1 restricts the whole emulator to that group. Use `--order 1441` and repeat with `--order 4114`. The test checks each thread's owner, rejects existing thread restrictions and restores the original masks on normal exit and errors. Forced termination can leave a thread restricted until shutdown.
 
-See [the first 36 measured Settings taps](TAPS.md) and [the follow-up with CPU and presentation timings](PHASES.md).
+See [120 Settings, Calendar and Notes taps](APPS.md), [the first 36 measured Settings taps](TAPS.md) and [the follow-up with CPU and presentation timings](PHASES.md).
 
 Use a dedicated unlocked test phone. Verify the center of the **Settings** icon on its first Home Screen. Supply that location as two fractions from 0 to 1, measured from the left edge and the top edge of the guest image. The tool taps the supplied location and drags within Settings. Keep other apps and alerts off the screen. Save your work before testing. The example prompts for your icon location to avoid assuming a particular layout.
 
@@ -78,7 +78,7 @@ python -B tests/phone/tap.py --checkout .build/vphone-windows --vm 'F:\TestPhone
 python -B tests/phone/tap.py --checkout .build/vphone-windows --vm 'F:\TestPhone' --app notes --icon .385 .470 --button .902 .087 --order 0110100110 --out .build/list.json
 ```
 
-Use Calendar Search and Notes More. The first content check uses the top date row for Calendar to avoid moving timeline details. Notes uses the list and title. Both require at least 100 reference edges and the same 80% match as Settings. After content appears, the tool presses the chosen control once. It looks for at least 80% of the newly revealed detail within four seconds, using a minimum of 20 distinct new edges. A dimmed background alone cannot pass. The Notes menu can settle slightly to either side, so the matcher allows a common horizontal translation of up to four pixels across the entire pattern.
+Use Calendar Search and Notes More. When learning the control after a fresh boot, the test waits eight seconds for Search to settle and four for More. The first content check uses the top date row for Calendar to avoid moving timeline details. During Search calibration two frames half a second apart identify stable new edges, so a blinking cursor cannot decide the result. A third sample must match at least 90% of the stable reference. Notes uses the list and title. Both require at least 100 reference edges and the same 80% match as Settings. After content appears, the tool presses the chosen control once. It looks for at least 80% of the newly revealed detail within four seconds, using a minimum of 20 distinct new edges. A dimmed background alone cannot pass. The Notes menu can settle slightly to either side, so the matcher allows a common horizontal translation of up to four pixels across the entire pattern.
 
 `button_confirmed_s` includes the time since the Home Screen tap and the later 100 ms press. A missing confirmation counts as a miss even when the app opened. Compare each app with itself. Switching from scroll to menu changes the amount of work and the visible response. Keep unscored calibration failures separate from scored attempts.
 
@@ -97,6 +97,18 @@ Use generic filenames such as `control.json` and `trial.json`. The CSV includes 
 - `elapsed_s` measures time between counter readings. The first reading precedes the press. Subsequent readings follow image scoring. These durations can differ slightly from the differences between sample times.
 - `vcpu_s` adds up CPU time across application CPU threads. Dividing by elapsed time gives `vcpu_cores`. The busiest fraction measures the most active thread over the whole interval. Work can move between threads. `cpu_s` includes all emulator threads, including screen capture. `sep_s` covers the separate SEP CPU. `other_cpu_s` includes all remaining work. Windows accounts for CPU time in steps and the readings are sequential. Any excess of thread time over process time appears as `cpu_skew_s`.
 - Only complete presentation calls inside each interval count. Calls spanning a boundary can be missing on both sides. `first_ms` and `tail_ms` measure from the start of the interval to the first call start and from the last call start to the end. With zero calls both show the full interval. Count that delay once. With fewer than two calls there is no interval percentile. The time spent in these calls cannot measure GPU execution or displayed frames.
+
+### Compare verified launches offline
+
+When using `--phases`, give each file a short boot label and the app name, such as `first-settings.json`, `first-calendar.json`, and `first-notes.json`. Repeat with `second` for the next boot. Export all six files together with `phases.py`.
+
+```powershell
+$files = (Get-ChildItem .build/first-*.json,.build/second-*.json).FullName
+python -B tests/phone/phases.py @files | Set-Content -Encoding ascii .build/launches.csv
+python -B tests/phone/launches.py .build/launches.csv --pair first second
+```
+
+Use `--pair CONTROL CANDIDATE` again for each additional matched pair. The default selects original scheduling on both sides. Supply `--placement original large_l3` to compare placements. Use the same boot on both sides only for distinct placements. The tool requires the same number of attempts per matched app and rejects repeated comparison arms. It gives the median candidate/control time ratio across app and boot pairs. A missing content check excludes that app pair from the ratio. Read the attempt, content and action counts alongside the medians and worst content times. The files cannot verify that the hardware, image, settings or background work matched.
 
 ### Measuring translation during an app launch
 

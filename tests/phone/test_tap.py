@@ -158,6 +158,39 @@ class TapTest(unittest.TestCase):
                 path.write_bytes(f"P6\n{w} {h}\n255\n".encode() + rgb)
                 self.assertEqual(target.score(blank) >= .8, expected)
 
+    def test_search_reference_can_exclude_blinking_cursor_only_if_stable(self):
+        from unittest.mock import Mock
+        before, after = frame(20), frame(70)
+        with_cursor = bytearray(after[2][0])
+        for y in range(170, 220):
+            for x in range(5, 100, 5):
+                with_cursor[y * 109 + x] = 0
+        blink = (*after[:2], (with_cursor,) * 3)
+        self.assertLess(tap.button_pattern(before, blink).score(after), .90)
+        with patch.object(tap.time, "sleep"):
+            samples = iter((before, before, blink, after, blink))
+            _, target = tap.calibrate_control(Mock(), Mock(), lambda: next(samples),
+                                              "calendar", (.7, .1))
+            self.assertGreaterEqual(target.score(blink), .90)
+            self.assertEqual(target.score(after), 1)
+            samples = iter((before, before, frame(110), after, after))
+            with self.assertRaises(RuntimeError):
+                tap.calibrate_control(Mock(), Mock(), lambda: next(samples), "calendar", (.7, .1))
+
+    def test_search_calibration_wait_is_separate_from_trial_deadline(self):
+        from unittest.mock import Mock, call
+        q, rpc = Mock(), Mock()
+        before, after = frame(20), frame(70)
+        samples = iter((before, before, after, after, after))
+        with patch.object(tap.time, "sleep") as sleep:
+            tap.calibrate_control(rpc, q, lambda: next(samples), "calendar", (.7, .1))
+            self.assertEqual(sleep.call_args_list, [call(8), call(1), call(.1), call(8), call(.5), call(.25)])
+        with patch.object(tap, "wait_match", side_effect=[10, None]) as match, \
+                patch.object(tap.time, "sleep"), patch.object(tap.time, "monotonic", return_value=9):
+            data = tap.trial(q, None, (.5, .5), None, None, button=(.7, .1))
+            self.assertEqual(match.call_args_list[-1], call(None, None, .8, 4))
+            self.assertIsNone(data["button_confirmed_s"])
+
     def test_control_press_only_after_recognizable_app(self):
         from unittest.mock import Mock, call
         for seen in (True, False):

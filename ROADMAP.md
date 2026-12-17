@@ -22,6 +22,8 @@ The thresholds for stalls, repetitions and test duration are engineering targets
 
 ## 2. Reduce CPU work on the launch path
 
+In [120 measured launches across four boots](tests/phone/APPS.md), using the 96 MiB cache group cut time to recognizable content by a median 19.6% on one Ryzen. Nine of 20 Notes menu responses on that group were unconfirmed. Keep placement optional. Changing the guest from eight to four application CPUs showed no consistent win. The [combined branch key](tests/tcg/packed/README.md) also failed to produce a consistent speedup.
+
 The [three-boot launch study](tests/phone/PHASES.md) found that the interval from the first change to recognizable Settings content accounted for a median 76.8% of launch time. The direct memory lookup showed no consistent advantage. Profile work during that interval before promoting changes to generated code.
 
 1. Profile indirect jumps, function returns, memory translation and time spent executing translated code. Measure diagnostics in a separate run so profiling overhead cannot become a claimed speedup.

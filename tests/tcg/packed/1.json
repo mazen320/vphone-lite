@@ -1,0 +1,82 @@
+{
+  "cpu": "cortex-a76",
+  "passes": 8192,
+  "inner": 128,
+  "base": {
+    "VPHONE_TARGET_PAGE_BITS": "14",
+    "VPHONE_TLB_RANGE_PAGES": "1",
+    "VPHONE_XPAGE_LINKS": "1",
+    "VPHONE_RET_PREFETCH": "0",
+    "QEMU_TLB_UNSYNCED": "2",
+    "VPHONE_LONG_TB": "3"
+  },
+  "cache_mib": 1,
+  "ibc": false,
+  "profiles": {
+    "upstream": {},
+    "packed": {
+      "VPHONE_LITE_PACKED_KEY": "1"
+    }
+  },
+  "binary_sha256": {
+    "upstream": "f864562f272cd1f9aa850601826dafb22ddbddca181bf3859accd919b7b5c91b",
+    "packed": "f864562f272cd1f9aa850601826dafb22ddbddca181bf3859accd919b7b5c91b"
+  },
+  "checks": {
+    "guards": 371561344,
+    "pointers": 2375704448,
+    "dispatch": 157523328,
+    "polymorphic": 1208664448,
+    "mixed": 2937671936
+  },
+  "memory_checks": 112,
+  "relink_checks": 192,
+  "relink_checksum": 144359068,
+  "indirect_checks": 288,
+  "indirect_checksum": 1273480959,
+  "flag_checks": 676,
+  "records": [
+    {
+      "profile": "upstream",
+      "round": 1,
+      "samples_ms": {
+        "guards": [
+          3.678992
+        ],
+        "pointers": [
+          10.420608
+        ],
+        "dispatch": [
+          10.898
+        ],
+        "polymorphic": [
+          23.982288
+        ],
+        "mixed": [
+          13.051792
+        ]
+      }
+    },
+    {
+      "profile": "packed",
+      "round": 1,
+      "samples_ms": {
+        "guards": [
+          3.740112
+        ],
+        "pointers": [
+          37.553504
+        ],
+        "dispatch": [
+          14.695792
+        ],
+        "polymorphic": [
+          55.975904
+        ],
+        "mixed": [
+          12.338288
+        ]
+      }
+    }
+  ]
+}

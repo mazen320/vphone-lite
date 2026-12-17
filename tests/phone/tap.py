@@ -196,10 +196,25 @@ def calibrate_control(rpc, q, sample, app, button):
     if content.score(sample()) < .95:
         raise RuntimeError("Unstable app reference")
     press(q, button)
-    time.sleep(4)
-    target = button_pattern(first, sample())
+    # The first Search view after boot can still be animating at four
+    # seconds. Only preparation gets extra time. trial() keeps its deadline.
+    time.sleep(8 if app == "calendar" else 4)
+    after = sample()
     time.sleep(.5)
-    if target.score(first) >= .4 or target.score(sample()) < .90:
+    check = sample()
+    target = button_pattern(first, after)
+    if app == "calendar":
+        # The blinking cursor can contribute four of 39 new edges in
+        # either state. Learn only stationary detail across both frames,
+        # then check it against an independent capture.
+        stable = {(i, j, k) for i, j, k in button_pattern(first, check).edges
+                  if all(abs(a[i] - b[i]) <= 24 for a, b in zip(after[2], check[2]))}
+        target.edges = [edge for edge in target.edges if edge in stable]
+        if len(target.edges) < 20:
+            raise RuntimeError("Too little stable Search detail")
+        time.sleep(.25)
+        check = sample()
+    if target.score(first) >= .4 or target.score(check) < .90:
         raise RuntimeError("Unstable or indistinct control response")
     return content, target
 

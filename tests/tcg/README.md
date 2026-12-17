@@ -6,6 +6,10 @@
 
 The [Windows allocation experiment](CODE.md) keeps the same cache capacity and commits code regions on demand. The `lazy-code` benchmark profile uses four vCPUs on both arms. Only CPU 0 executes the test.
 
+## Return and indirect branch checks
+
+The [combined key experiment](packed/README.md) reduced emitted code size by 0.017% on a short trace and slowed the changing-target benchmark at both cache sizes. It remains separate from the engine.
+
 ## Direct memory lookups
 
 The [fixed-table comparison](FIXED.md) separates the size and layout of the translation lookaside buffer from the instructions used to access it. It includes the 29-check memory test, all timing samples and a reproduction command.
