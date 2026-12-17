@@ -133,8 +133,20 @@ namespace Lite {
                 pc.LargeCacheMask=65535;
                 l.ShowReady(@"D:\Phones\iPhone 16",pc,18L<<30);
                 Render(l,"launch-cache",932,645);
+                pc.LocalGuestLimit=6;
+                l.ShowReady(@"D:\Phones\iPhone 16",pc,18L<<30);
+                Render(l,"launch-six",932,645);
+                pc.LargeCacheMask=0; pc.LocalGuestLimit=0; pc.InheritedGuestLimit=4;
+                l.ShowReady(@"D:\Phones\iPhone 16",pc,18L<<30);
+                Render(l,"launch-restricted",932,645);
                 l.RuntimePage();Render(l,"runtime",932,645);
                 Expect(rt.StartArgs(@"C:\a b\foo",true).EndsWith(" -VM \"C:\\a b\\foo\" -Safe"),"Quoted path");
+                Expect(rt.StartArgs(@"C:\a b\foo",false,6).EndsWith(" -VM \"C:\\a b\\foo\" -Smp 6"),"Six-core CPU budget");
+                Expect(rt.StartArgs(@"C:\a b\foo",true,4).EndsWith(" -Safe -Smp 4"),"Restricted safe launch");
+                Expect(!rt.StartArgs(@"C:\foo",false).Contains("-Smp"),"Keep upstream guest count");
+                bool invalidCount=false;
+                try {rt.StartArgs(@"C:\foo",false,1);} catch(ArgumentOutOfRangeException){invalidCount=true;}
+                Expect(invalidCount,"Invalid guest CPU budget rejected");
                 Expect(Launcher.Latest("STEP old\nSomething else\nSTEP new\n","STEP ")=="STEP new","Latest setup progress");
                 string phases="PROGRESS old\nSTEP 5/6 New\n\x1b[1;34m==>\x1b[0m ▶ restore\nsome unrelated line\n";
                 Expect(Launcher.SetupDetail(phases).StartsWith("Restoring iOS"),"Linux restore progress");

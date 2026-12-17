@@ -27,6 +27,16 @@ jobs:
           python -B tests/graphics/test_report.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/phone/test_measure.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tests/phone/test_presents.py -v
+      - name: Build the test-only Vulkan timing layer
+        shell: pwsh
+        run: |
+          git clone --quiet --depth 1 --branch v1.4.335 https://github.com/KhronosGroup/Vulkan-Headers.git .build/vk-headers
+          if ($LASTEXITCODE -or (git -C .build/vk-headers rev-parse HEAD) -ne '2fa203425eb4af9dfc6b03f97ef72b0b5bcb8350') {
+            throw 'Unexpected Vulkan-Headers revision'
+          }
+          .\tests\frames\build.ps1
       - name: Check upstream runtime on a clean machine
         if: github.event_name != 'pull_request'
         shell: powershell

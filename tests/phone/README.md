@@ -23,6 +23,10 @@ The harness rejects failed QMP commands, including touch events and screen captu
 
 Use `--jit` to capture translated bytes, block count and cache flush count after settling and again at the end. QEMU walks all blocks, so the query can pause the guest. Compare flush-count changes over the same workload. A flush can have other causes besides memory pressure.
 
+Use `--clocked --position inset` for repeatable timed drags. See [frame profiling](../frames/README.md) for touch timing, positioning, the optional Vulkan layer and `--frames`. Clocked drags skip missed moves and release at the last position. Retain the original gesture for comparison with older reports.
+
+Two additional research modes require a test PC with two unequal cache groups, each with at least eight eligible cores. In `--order`, a 3 selects the smaller cache group. A 2 uses the larger group and assigns each of the eight application vCPU threads to a separate two-thread physical core. It checks the 8 + 1 CPU layout, excludes the SEP processor, verifies Windows thread ownership and restores the original masks after the round. Close the test phone if the harness is forcibly stopped. Neither option is part of the launcher.
+
 Optional `REIMS_VGPU_WORK_COUNTS=1` can quantify work such as shader-cache reads. Collect those diagnostics separately. Enabling counters can change timing.
 
 ## Comparing storage

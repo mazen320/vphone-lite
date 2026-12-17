@@ -73,14 +73,11 @@ namespace Lite {
         }
         internal static string Join(params string[] args) { return string.Join(" ", Array.ConvertAll(args,Quote)); }
 
-        internal static int Run(string file, string args, string cwd, int cache, Action<string> line, LaunchSettings session=null) {
+        internal static int Run(string file, string args, string cwd, int cache, Action<string> line, LaunchSettings session=null, long cpuMask=0) {
             var info = new ProcessStartInfo(file,args) { UseShellExecute=false, CreateNoWindow=true, WorkingDirectory=cwd,
                 RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true };
             if(cache>0) info.EnvironmentVariables["VPHONE_TB_SIZE"]=cache.ToString();
             if(session!=null) session.Apply(info);
-            // Recheck the current processor mask immediately before launching.
-            // Only our startup process and its children inherit this preference.
-            long cpuMask=session!=null && session.LocalCpu ? Checks.LargeCacheMask() : 0;
             var errors = new StringBuilder();
             var outputClosed=new TaskCompletionSource<bool>();
             var errorClosed=new TaskCompletionSource<bool>();
@@ -192,15 +189,22 @@ namespace Lite {
         static string Script(string path) {
             return "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + Quote(path);
         }
-        internal string StartArgs(string phone, bool safe) {
-            return Script(Path.Combine(Home,"vphone.ps1"))+" -VM "+Quote(phone)+(safe?" -Safe":"");
+        internal string StartArgs(string phone, bool safe, int guestLimit=0) {
+            if(guestLimit!=0 && (guestLimit<2 || guestLimit>7)) throw new ArgumentOutOfRangeException("guestLimit");
+            return Script(Path.Combine(Home,"vphone.ps1"))+" -VM "+Quote(phone)+(safe?" -Safe":"")+
+                (guestLimit==0?"":" -Smp "+guestLimit.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
         internal void StartPhone(string phone,int cache,LaunchSettings session) {
             var error=Checks.CheckPhone(phone);
             if(!String.IsNullOrEmpty(error)) throw new IOException(error);
-            string args=StartArgs(phone,session.Safe);
+            // Keep the guest count and launch mask together. Upstream counts
+            // physical cores system-wide even when only some are available.
+            long mask;
+            int limit=Checks.GuestCpuLimit(session.LocalCpu,out mask);
+            if(limit<0) {mask=0;limit=0;}
+            string args=StartArgs(phone,session.Safe,limit);
             if(session.Native) args+=" -Qemu "+Quote(NativePath());
-            Run(PowerShell,args,Home,cache,delegate{},session);
+            Run(PowerShell,args,Home,cache,delegate{},session,mask);
         }
         internal void CreatePhone(string target,string id,string build,Action<string> line) {
             var script=Path.Combine(App,@"maker\New-Phone.ps1");

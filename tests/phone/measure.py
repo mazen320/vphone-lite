@@ -21,6 +21,7 @@ PINS = {
     "tools/bench.py": "3dc474d1de4a32b6cf91e2705dab20edc9335e8398ca414767f37359033d5ac0",
 }
 BUNDLES = ("com.apple.Preferences", "com.apple.mobilecal", "com.apple.mobilenotes")
+MOVE_HZ = 75
 
 
 def module(name, path, digest=None):
@@ -79,21 +80,86 @@ def active_scroll(report, source, old, end):
     raise RuntimeError("No frame updates during the drag. Check the screen and enable frame stats.")
 
 
-def scroll(bench, report, q, pid, log, duration):
+def position_list(q, position, sleep=time.sleep):
+    # Touch the status bar to go back to the start of Settings. For the
+    # interior test, move the list first and hold still to avoid a fling.
+    if position == "resume":
+        return
+    try:
+        q.touch(0.18, 0.028, True)
+        sleep(0.12)
+    finally:
+        q.touch(0.18, 0.028, False)
+    sleep(2)
+    if position == "inset":
+        y = 0.75
+        try:
+            q.touch(0.5, y, True)
+            for step in range(1, 31):
+                y = 0.75 - step / 75
+                q.touch(0.5, y)
+                sleep(0.02)
+            sleep(0.4)
+        finally:
+            q.touch(0.5, y, False)
+        sleep(1)
+
+
+def drag(q, start, duration, clocked=False, now=time.monotonic, sleep=time.sleep, leg_ms=500):
+    """Return move and skipped target counts. Press and release are separate."""
+    sent = 0
+    release_y = 0.75 if clocked else 0.5
+    try:
+        q.touch(0.5, 0.75, True)
+        if not clocked:
+            while now() - start < duration:
+                phase = (sent % 40) / 40
+                y = 0.75 - 0.5 * phase if (sent // 40) % 2 == 0 else 0.25 + 0.5 * phase
+                q.touch(0.5, y)
+                sleep(0.012)
+                sent += 1
+            return sent, 0
+
+        # Target slots 0 through N-1. Slot N only ends the hold. Never replay
+        # old positions after a slow QMP reply or an oversleep.
+        targets = duration * MOVE_HZ
+        slot = 0
+        while True:
+            t = now()
+            deadline = start + slot / MOVE_HZ
+            if t < deadline:
+                sleep(deadline - t)
+                continue
+            if t >= start + duration:
+                break
+            elapsed = t - start
+            slot = max(slot, int(elapsed * MOVE_HZ)) + 1
+            # Subtracting a large monotonic start can round an exact slot down.
+            if start + slot / MOVE_HZ <= t:
+                slot += 1
+            phase = (elapsed * 1000 / leg_ms) % 2
+            release_y = 0.25 + 0.5 * abs(phase - 1.0)
+            q.touch(0.5, release_y)
+            sent += 1
+        return sent, targets - sent
+    finally:
+        q.touch(0.5, release_y, False)
+
+
+def scroll(bench, report, q, pid, log, duration, clocked=False, frames=False, leg_ms=500):
+    if frames:
+        import presents
+        _, initial = presents.header(presents.snapshot(pid))
     old = log.stat().st_size
     start = time.monotonic()
     cpu = bench.cpu_seconds(pid)
-    q.touch(0.5, 0.75, True)
-    i = 0
-    try:
-        while time.monotonic() - start < duration:
-            phase = (i % 40) / 40
-            y = 0.75 - 0.5 * phase if (i // 40) % 2 == 0 else 0.25 + 0.5 * phase
-            q.touch(0.5, y)
-            time.sleep(0.012)
-            i += 1
-    finally:
-        q.touch(0.5, 0.5, False)
+    if clocked:
+        start = time.monotonic()  # Do not charge CPU counter collection to the drag.
+    if frames:
+        begin = presents.ticks()
+    sent, skipped = drag(q, start, duration, clocked, leg_ms=leg_ms)
+    if frames:
+        finish = presents.ticks()
     elapsed = time.monotonic() - start
     cpu_used = bench.cpu_seconds(pid) - cpu
     with log.open("rb") as f:
@@ -101,7 +167,9 @@ def scroll(bench, report, q, pid, log, duration):
         data = active_scroll(report, f, old, end)
     if not data["guest"] or data["guest"]["samples"] < duration // 2:
         raise RuntimeError("Missing frame samples. Use REIMS_VGPU_STATS=1 at launch.")
-    data.update(input_events=i, cores=round(cpu_used/elapsed, 3))
+    data.update(input_events=sent, skipped_targets=skipped, cores=round(cpu_used/elapsed, 3))
+    if frames:
+        data["presents"] = presents.summarize(presents.snapshot(pid), initial, begin, finish, clocked, leg_ms)
     return data
 
 
@@ -141,9 +209,10 @@ def run(bench, report, q, pid, tmp, options):
     bench.home()
     rpc("apps.launch", {"bundle_id": BUNDLES[0]})
     time.sleep(7)
+    position_list(q, options.position)
     before = bench.screen_sample(q, tmp)
     counters = storage_counts(q)
-    frame = scroll(bench, report, q, pid, log, options.seconds)
+    frame = scroll(bench, report, q, pid, log, options.seconds, options.clocked, options.frames, options.leg_ms)
     frame["io"] = storage_delta(counters, storage_counts(q))
     after = bench.screen_sample(q, tmp)
     frame["changed_fraction"] = round(bench.changed_fraction(before, after), 4)
@@ -198,15 +267,24 @@ def main():
     p.add_argument("--vm", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--settle", type=int, default=180)
-    p.add_argument("--order", default="000", help="0 original scheduling, 1 larger L3 group")
+    p.add_argument("--order", default="000", help="0 original, 1 larger L3, 2 larger L3 with one core per guest CPU, 3 smaller L3")
     p.add_argument("--apps", type=int, choices=range(4), default=3)
     p.add_argument("--seconds", type=int, default=12)
+    p.add_argument("--clocked", action="store_true",
+                   help="Target 75 moves/s and skip missed moves")
+    p.add_argument("--leg-ms", type=int, default=500, help="Time per direction in clocked mode (100 to 4000 ms)")
+    p.add_argument("--position", choices=("resume", "top", "inset"), default="resume",
+                   help="Set the starting position in Settings before each measurement")
     p.add_argument("--warmup", action="store_true",
                    help="Record a separate first round, excluded from the summary")
+    p.add_argument("--frames", action="store_true", help="Read the opt-in Vulkan timing layer")
     p.add_argument("--jit", action="store_true",
                    help="Read QEMU translation cache counters before and after the experiment")
     opts = p.parse_args()
-    if (not opts.order or set(opts.order) - set("01") or opts.seconds < 6 or opts.settle < 0
+    if not 100 <= opts.leg_ms <= 4000 or (opts.leg_ms != 500 and not opts.clocked):
+        p.error("Use --clocked with a leg length between 100 and 4000 ms.")
+    modes = {"0": "original", "1": "large_l3", "2": "per_core", "3": "small_l3"}
+    if (not opts.order or set(opts.order) - modes.keys() or opts.seconds < 6 or opts.settle < 0
             or opts.out.suffix.lower() != ".json" or opts.out.exists()):
         p.error("Check --order, --seconds (6+), --settle and choose a new output JSON.")
     state = session(opts.vm)
@@ -234,15 +312,16 @@ def main():
         warmup = None
         if opts.warmup:
             print("Warm-up round", flush=True)
-            with affinity(pid, opts.order[0] == "1"):
+            with affinity(pid, opts.order[0] != "0", q if opts.order[0] == "2" else None, opts.order[0] == "3"):
                 warmup = run(bench, report, q, pid, tmp, opts)
         for arm in opts.order:
             print("Scheduling arm", arm, flush=True)
-            with affinity(pid, arm == "1"):
+            with affinity(pid, arm != "0", q if arm == "2" else None, arm == "3"):
                 time.sleep(3)
                 result = run(bench, report, q, pid, tmp, opts)
-            rows.append(dict(mode="large_l3" if arm == "1" else "original", **result))
-            data = dict(order=opts.order, seconds=opts.seconds, settle=opts.settle,
+            rows.append(dict(mode=modes[arm], **result))
+            data = dict(order=opts.order, seconds=opts.seconds, settle=opts.settle, clocked=opts.clocked,
+                        leg_ms=opts.leg_ms if opts.clocked else None, position=opts.position,
                         warmup=warmup, rows=rows, summary=summary(rows))
             opts.out.write_text(json.dumps(data, indent=2)+"\n", encoding="utf-8")
     if opts.jit:

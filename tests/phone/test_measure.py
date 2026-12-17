@@ -1,14 +1,111 @@
 import struct
 import unittest
 import os
-from topology import parse, candidate, topology
+from topology import parse, candidate, topology, placements, application_cpus
 from measure import checked_qmp, summary, translation_stats, active_scroll, module, HERE
 import io
-from measure import storage_counts, storage_delta
+from measure import storage_counts, storage_delta, drag, position_list
 from unittest.mock import Mock
 
 
+class DragTests(unittest.TestCase):
+    def setUp(self):
+        self.t = 1000.0
+        self.waits = []
+        self.events = []
+
+    def sleep(self, delay):
+        self.waits.append(delay)
+        self.t += delay
+
+    def touch(self, x, y, down=None):
+        self.events.append((self.t, x, y, down))
+
+    def test_clocked_uses_absolute_deadlines_and_holds_to_end(self):
+        def delayed_touch(*args):
+            self.touch(*args)
+            if len(args) == 2:
+                self.t += 0.003
+
+        q = Mock()
+        q.touch.side_effect = delayed_touch
+        self.assertEqual(drag(q, self.t, 2, True, lambda: self.t, self.sleep), (150, 0))
+        self.assertEqual(self.events[0], (1000, 0.5, 0.75, True))
+        self.assertEqual(self.events[-1], (1002, 0.5, self.events[-2][2], False))
+        self.assertEqual(len(self.waits), 150)
+        for i, (t, x, y, _) in enumerate(self.events[1:-1]):
+            self.assertAlmostEqual(t, 1000 + i / 75)
+            phase = (i % 75) / 75
+            self.assertAlmostEqual(y, 0.75 - phase if phase < 0.5 else phase - 0.25)
+
+    def test_position_resets_then_moves_without_a_fling(self):
+        position_list(self, "resume", self.sleep)
+        self.assertEqual(self.events, [])
+        position_list(self, "inset", self.sleep)
+        self.assertEqual([v[3] for v in self.events if v[3] is not None], [True, False, True, False])
+        self.assertEqual(self.events[-1][2], self.events[-2][2])
+        self.assertAlmostEqual(self.events[-1][2], 0.35)
+        self.assertGreater(self.events[-1][0] - self.events[-2][0], 0.3)
+
+    def test_clocked_changes_speed_without_changing_input_rate(self):
+        self.assertEqual(drag(self, self.t, 2, True, lambda: self.t, self.sleep, 800), (150, 0))
+        self.assertAlmostEqual(self.events[61][2], 0.25)
+        self.assertAlmostEqual(self.events[121][2], 0.75)
+
+    def test_clocked_skips_missed_targets_and_resumes_on_original_schedule(self):
+        def oversleep(delay):
+            self.sleep(delay)
+            if len(self.waits) == 1:
+                self.t = 1000.5
+
+        self.assertEqual(drag(self, self.t, 1, True, lambda: self.t, oversleep), (39, 36))
+        self.assertEqual(self.events[2], (1000.5, 0.5, 0.25, None))
+        self.assertAlmostEqual(self.events[3][0], 1000 + 38 / 75)
+        self.assertEqual(self.events[-1], (1001, 0.5, self.events[-2][2], False))
+
+    def test_clocked_stall_past_end_does_not_send_more_moves(self):
+        def stall(delay):
+            self.t += 1.5
+
+        self.assertEqual(drag(self, self.t, 1, True, lambda: self.t, stall), (1, 74))
+        self.assertEqual(self.events[-1], (1001.5, 0.5, 0.75, False))
+
+    def test_clocked_late_reply_exactly_on_deadline_sends_one_move(self):
+        def delayed_touch(*args):
+            self.touch(*args)
+            if len(self.events) == 2:
+                self.t = 1000 + 3 / 75
+
+        q = Mock()
+        q.touch.side_effect = delayed_touch
+        self.assertEqual(drag(q, self.t, 1, True, lambda: self.t, self.sleep), (73, 2))
+        self.assertAlmostEqual(self.events[3][0], 1000 + 4 / 75)
+
+    def test_legacy_keeps_relative_waits_and_forty_move_legs(self):
+        self.assertEqual(drag(self, self.t, 1, now=lambda: self.t, sleep=self.sleep), (84, 0))
+        self.assertEqual(self.waits, [0.012] * 84)
+        self.assertEqual([self.events[i][2] for i in (1, 41, 81)], [0.75, 0.25, 0.75])
+
+    def test_failed_move_still_releases(self):
+        q = Mock()
+        q.touch.side_effect = [None, RuntimeError("lost reply"), None]
+        with self.assertRaisesRegex(RuntimeError, "lost reply"):
+            drag(q, self.t, 1, True, lambda: self.t, self.sleep)
+        q.touch.assert_called_with(0.5, 0.75, False)
+
+
 class Helpers(unittest.TestCase):
+    def test_sep_processor_excluded_by_index(self):
+        replies = [{"return": {"cpus": 8, "maxcpus": 9}},
+                   {"return": [{"cpu-index": i, "thread-id": i+50} for i in reversed(range(9))]}]
+        q = Mock()
+        q.cmd.side_effect = replies
+        self.assertEqual(sorted(v["thread-id"] for v in application_cpus(q)), list(range(50, 58)))
+        replies[0]["return"]["cpus"] = 9
+        q.cmd.side_effect = replies
+        with self.assertRaises(ValueError):
+            application_cpus(q)
+
     def test_storage_ignores_backing_layers_and_detects_resets(self):
         q = Mock()
         stats = dict(rd_bytes=42, wr_bytes=0, rd_operations=1, wr_operations=0, flush_operations=0,
@@ -84,6 +181,15 @@ class Helpers(unittest.TestCase):
             records += record
         rows = parse(records)
         self.assertEqual(candidate(rows, 0xffffffff), 0xffff)
+        self.assertEqual(candidate(rows, 0xffffffff, True), 0xffff0000)
+        threads = [{"cpu-index": i, "thread-id": 1000 + i} for i in reversed(range(8))]
+        self.assertEqual(placements(rows[0], threads), [(1000+i, 3 << (i*2)) for i in range(8)])
+        with self.assertRaises(ValueError):
+            placements(rows[0], threads[:-1])
+        with self.assertRaises(ValueError):
+            placements(dict(rows[0], pairs=[3]*8), threads)
+        with self.assertRaises(ValueError):
+            placements(rows[0], [dict(v, **{"thread-id": 1000}) for v in threads])
         for data in (rows[:1], [rows[1], rows[1]], [dict(rows[0], cores=6), rows[1]]):
             with self.assertRaises(RuntimeError):
                 candidate(data, 0xffffffff)

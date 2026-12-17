@@ -138,7 +138,8 @@ namespace Lite {
         internal void ShowReady(string path,PcInfo pc,long bytes) {
             Header("PHONE FOLDER","Ready to launch",path,Home);
             Space(6);
-            KV("Phone","8 GiB RAM"+(bytes<0?"":String.Format("   ·   {0:0.0} GiB on disk",bytes/1073741824.0)));
+            KV("Phone","8 GiB RAM"+(pc.InheritedGuestLimit>0?"   ·   "+pc.InheritedGuestLimit+" CPUs":"")+
+                (bytes<0?"":String.Format("   ·   {0:0.0} GiB on disk",bytes/1073741824.0)));
             KV("Graphics",pc.Gpu);
             Add(T("Translation cache",13,Gray,true),16);
             var profile=Add(Select("Translation cache",new []{
@@ -148,8 +149,10 @@ namespace Lite {
             CheckBox branch=null, locality=null;
             if(pc.LargeCacheMask!=0) {
                 localCpu=graphics!=2 && (cpuChoice ?? Checks.PreferLargeCache(pc));
-                locality=Add(new CheckBox{Content="Keep the phone on the CPU cores with more L3 cache",
-                    ToolTip="Try this on processors with two unequal cache groups. Fewer cores may slow some apps.",
+                locality=Add(new CheckBox{Content=pc.LocalGuestLimit==6?
+                    "Use six guest CPUs on the cores with more L3 cache":
+                    "Keep the phone on the CPU cores with more L3 cache",
+                    ToolTip="Keep the emulator on one cache group. With six physical cores in that group, the phone uses six guest CPUs.",
                     IsChecked=localCpu,IsEnabled=graphics!=2},10);
                 locality.Click+=(s,e)=>cpuChoice=localCpu=locality.IsChecked==true;
             } else localCpu=false;

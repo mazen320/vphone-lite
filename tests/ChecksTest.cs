@@ -15,10 +15,12 @@ public static class ChecksTest
     // Two 8-core L3 groups, two logical processors per physical core.
     const int CacheOffset = 16 * 48;
     const ulong SystemMask = 0xffffffffUL;
-    static byte[] Topology(uint first = 96, uint second = 32, ulong firstMask = 65535, ulong secondMask = 0xffff0000)
+    static byte[] Topology(uint first = 96, uint second = 32, ulong firstMask = 65535, ulong secondMask = 0xffff0000,
+        int cores = 16)
     {
-        byte[] records = new byte[CacheOffset + 2 * 56];
-        for (int i = 0; i < 16; i++)
+        int cacheOffset = cores * 48;
+        byte[] records = new byte[cacheOffset + 2 * 56];
+        for (int i = 0; i < cores; i++)
         {
             int pos = i * 48;
             records[pos + 4] = 48;
@@ -28,7 +30,7 @@ public static class ChecksTest
         }
         for (int i = 0; i < 2; i++)
         {
-            int pos = CacheOffset + 56 * i;
+            int pos = cacheOffset + 56 * i;
             records[pos] = 2;
             records[pos + 4] = 56;
             records[pos + 8] = 3;
@@ -41,6 +43,49 @@ public static class ChecksTest
     static long Candidate(byte[] bytes)
     {
         return Checks.SelectLargeCache(bytes, SystemMask, SystemMask, null);
+    }
+    static void GuestCpuTests()
+    {
+        const ulong twelve = 0xffffff;
+        byte[] balanced = Topology(96, 32, 0xfff, 0xfff000, 12);
+        Checks.CpuPlan plan = Checks.ParseCpuPlan(balanced, twelve, twelve);
+        Expect(plan.LargeMask == 0xfff && plan.Limit(plan.LargeMask) == 6, "six cores per group, twelve threads");
+        Expect(plan.Limit(0) == 0, "no cap without explicit cache placement");
+        Expect(plan.Limit(0xfff000) == -1 && plan.Limit(0x1ff) == -1, "reject stale or partial placement");
+        var manual = new PcInfo { Cpu = "AMD Ryzen 9 9900X3D 12-Core Processor", Cores = 12, LargeCacheMask = plan.LargeMask };
+        Expect(!Checks.PreferLargeCache(manual), "6+6 only by request");
+        plan = Checks.ParseCpuPlan(balanced, twelve, twelve, null, "0");
+        Expect(plan.LargeMask == 0xfff && plan.Limit(plan.LargeMask) == 6, "manual placement always capped to six");
+        plan = Checks.ParseCpuPlan(Topology(32, 96, 0xfff, 0xfff000, 12), twelve, twelve);
+        Expect(plan.LargeMask == 0xfff000 && plan.Limit(plan.LargeMask) == 6, "six-core group second");
+        Expect(Checks.ParseCpuPlan(balanced, twelve, twelve, "all").LargeMask == 0, "manual scheduling override");
+        Expect(Checks.ParseCpuPlan(Topology(96, 32, 0x3ff, 0xfffc00, 12), twelve, twelve).LargeMask == 0,
+            "five plus seven rejected");
+        Expect(Candidate(Topology(96, 32, 0xfff, 0xfffff000)) == 0, "six plus ten rejected");
+        Expect(Candidate(Topology(32, 96, 0xfff, 0xfffff000)) == 0, "ten plus six rejected");
+
+        byte[] valid = Topology();
+        plan = Checks.ParseCpuPlan(valid, SystemMask, SystemMask);
+        Expect(plan.Limit(0) == 0 && plan.Limit(0xffff) == 0, "eight cores keep upstream automatic");
+        plan = Checks.ParseCpuPlan(valid, 0xfff, SystemMask);
+        Expect(plan.LargeMask == 0 && plan.Limit(0) == 6 && plan.Limit(0xffff) == -1, "inherited six cores");
+        Expect(Checks.ParseCpuPlan(valid, 0xaaa, SystemMask).Limit(0) == 6, "one thread per physical core");
+        Expect(Checks.ParseCpuPlan(valid, 0x8000000f, SystemMask).Limit(0) == 3, "mixed partial siblings");
+        Expect(Checks.ParseCpuPlan(valid, 0x3fff, SystemMask).Limit(0) == 7, "seven physical cores");
+        Expect(Checks.ParseCpuPlan(valid, 0x5555, SystemMask).Limit(0) == 0, "eight distinct cores");
+        Expect(Checks.ParseCpuPlan(valid, 3, SystemMask).Limit(0) == 2, "minimum two guest CPUs");
+        Expect(Checks.ParseCpuPlan(valid, 0xfff, SystemMask, "tiered").Limit(0) == 0, "explicit CPU override");
+        foreach (string value in new[] { "0", "1", "custom" })
+            Expect(Checks.ParseCpuPlan(valid, 0xfff, SystemMask, null, value).Limit(0) == 0, "explicit SMP override");
+        Expect(Checks.ParseCpuPlan(valid, 0, SystemMask).Limit(0) == 0, "empty process affinity");
+        Expect(Checks.ParseCpuPlan(valid, 0x10000000fUL, SystemMask).Limit(0) == 0, "unknown affinity bits");
+        byte[] single = Topology(32, 0, SystemMask);
+        Array.Resize(ref single, CacheOffset + 56);
+        Expect(Checks.ParseCpuPlan(single, 0xff, SystemMask).Limit(0) == 4, "single L3 with restricted affinity");
+        Array.Resize(ref single, CacheOffset);
+        Expect(Checks.ParseCpuPlan(single, 0xff, SystemMask).Limit(0) == 4, "physical cores without L3 records");
+        Array.Resize(ref single, CacheOffset - 48);
+        Expect(Checks.ParseCpuPlan(single, 0xff, SystemMask).Limit(0) == 0, "incomplete core coverage");
     }
     static void TopologyTests()
     {
@@ -90,6 +135,8 @@ public static class ChecksTest
             byte[] bytes = Topology();
             bytes[offset] = value;
             Expect(Candidate(bytes) == 0, name);
+            Checks.CpuPlan plan = Checks.ParseCpuPlan(bytes, 0xfff, SystemMask);
+            Expect(plan.Limit(0) == 0 && plan.Limit(0xffff) == -1, "restricted, " + name);
         };
         reject(4, 0, "zero length");
         reject(4, 40, "short core");
@@ -107,6 +154,7 @@ public static class ChecksTest
     public static void Main()
     {
         TopologyTests();
+        GuestCpuTests();
         var measured = new PcInfo { Cpu = "AMD Ryzen 9 9950X3D 16-Core Processor", Cores = 16, LargeCacheMask = 65535 };
         Expect(Checks.PreferLargeCache(measured), "measured host");
         measured.Cores = 8;
@@ -201,7 +249,13 @@ public static class ChecksTest
             Expect(check() != null, "empty disk");
             PcInfo pc = Checks.Inspect(Path.Combine(root, "uncreated", "destination"), false);
             Expect(pc.LargeCacheMask == Checks.LargeCacheMask(), "inspected L3 candidate");
-            Expect(pc.LargeCacheMask == 0 || pc.Cores >= 16, "local candidate core count");
+            Expect(pc.LargeCacheMask == 0 || pc.Cores == 12 || pc.Cores >= 16, "local candidate core count");
+            long target;
+            int limit = Checks.GuestCpuLimit(true, out target);
+            Expect(target == pc.LargeCacheMask && (target == 0 || limit == (pc.Cores == 12 ? 6 : 0)),
+                "local cache placement and matching guest count");
+            limit = Checks.GuestCpuLimit(false, out target);
+            Expect(target == 0 && (limit == 0 || (limit >= 2 && limit < 8)), "local inherited guest count");
             Expect(pc.CacheMiB >= 2048 && pc.CacheMiB <= 8192, "inspected cache bound");
             Expect(pc.FreeGiB >= 0, "free space on destination volume");
             Expect(!Directory.Exists(Path.Combine(root, "uncreated")), "no destination created");

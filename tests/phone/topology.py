@@ -1,7 +1,7 @@
 """Find a whole, shared L3 cache group on Windows x64. No global settings."""
 import ctypes as c
 import struct
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 
 
 def parse(records):
@@ -23,6 +23,7 @@ def parse(records):
         pos += size
     best = max((rank for _, rank in cores), default=0)
     return sorted([dict(mib=cap >> 20, mask=mask,
+                        pairs=sorted(m for m, rank in cores if m and m & mask == m and rank == best),
                         cores=sum(bool(m & mask) and rank == best for m, rank in cores))
                    for cap, mask in caches], key=lambda row: -row["mib"])
 
@@ -37,17 +38,79 @@ def topology():
     return parse(data.raw[:size.value])
 
 
-def candidate(rows, allowed):
+def candidate(rows, allowed, small=False):
     """Only the asymmetric eight-core case under study. Avoid tying up small clusters."""
     if len(rows) == 2 and rows[0]["mib"] > rows[1]["mib"] and rows[0]["cores"] >= 8:
-        mask = rows[0]["mask"]
-        if allowed & mask == mask and allowed != mask and not rows[1]["mask"] & mask:
+        group = rows[1 if small else 0]
+        mask = group["mask"]
+        if (mask and group["cores"] >= 8 and allowed & mask == mask and allowed != mask
+                and not rows[0]["mask"] & rows[1]["mask"]):
             return mask
     raise RuntimeError("No eligible larger L3 cluster in this process's allowed CPU set")
 
 
+def placements(group, cpus):
+    """Match each guest CPU to one whole physical core in this test group."""
+    masks = group["pairs"]
+    ids = {cpu["cpu-index"]: cpu["thread-id"] for cpu in cpus}
+    union = 0
+    for mask in masks:
+        if mask <= 0 or mask & union or bin(mask).count("1") != 2:
+            raise ValueError("Expected disjoint SMT pairs")
+        union |= mask
+    if (union != group["mask"] or len(masks) != 8 or len(cpus) != 8
+            or sorted(ids) != list(range(8)) or len(set(ids.values())) != 8):
+        raise ValueError("Expected eight active guest CPUs and eight physical cores")
+    return [(ids[i], m) for i, m in enumerate(masks)]
+
+
+def application_cpus(q):
+    # vresearch101 gives sepOS its own processor at index smp.cpus.
+    # Leave it and all graphics threads eligible for the whole cache group.
+    smp = q.cmd("qom-get", path="/machine", property="smp")["return"]
+    all_cpus = q.cmd("query-cpus-fast")["return"]
+    if (smp["cpus"] != 8 or smp["maxcpus"] != 9
+            or sorted(v["cpu-index"] for v in all_cpus) != list(range(9))
+            or len({v["thread-id"] for v in all_cpus}) != 9):
+        raise ValueError("Expected the vphone 8 + 1 CPU configuration")
+    return [v for v in all_cpus if v["cpu-index"] < 8]
+
+
 @contextmanager
-def affinity(pid, local):
+def pin_vcpus(pid, group, q):
+    api = c.WinDLL("kernel32", use_last_error=True)
+    api.OpenThread.restype = c.c_void_p
+    api.OpenThread.argtypes = [c.c_ulong, c.c_int, c.c_ulong]
+    api.GetProcessIdOfThread.argtypes = [c.c_void_p]
+    api.GetProcessIdOfThread.restype = c.c_ulong
+    api.SetThreadAffinityMask.argtypes = [c.c_void_p, c.c_size_t]
+    api.SetThreadAffinityMask.restype = c.c_size_t
+    api.CloseHandle.argtypes = [c.c_void_p]
+
+    def assign(handle, mask):
+        previous = api.SetThreadAffinityMask(handle, mask)
+        if not previous:
+            raise c.WinError(c.get_last_error())
+        return previous
+
+    with ExitStack() as cleanup:
+        for tid, mask in placements(group, application_cpus(q)):
+            # THREAD_QUERY_LIMITED_INFORMATION | THREAD_SET_INFORMATION
+            h = api.OpenThread(0x0800 | 0x0020, 0, tid)
+            if not h:
+                raise c.WinError(c.get_last_error())
+            cleanup.callback(api.CloseHandle, h)
+            if api.GetProcessIdOfThread(h) != pid:
+                raise RuntimeError("Unexpected vCPU thread owner")
+            previous = assign(h, mask)
+            cleanup.callback(assign, h, previous)
+            if previous != group["mask"]:
+                raise RuntimeError("Existing thread placement detected")
+        yield
+
+
+@contextmanager
+def affinity(pid, local, q=None, small=False):
     if not local:
         yield
         return
@@ -60,11 +123,16 @@ def affinity(pid, local):
         saved, system = c.c_size_t(), c.c_size_t()
         if not api.GetProcessAffinityMask(handle, c.byref(saved), c.byref(system)):
             raise c.WinError()
-        mask = candidate(topology(), saved.value)
+        groups = topology()
+        mask = candidate(groups, saved.value, small)
         if not api.SetProcessAffinityMask(handle, c.c_size_t(mask)):
             raise c.WinError()
         try:
-            yield
+            if q is None:
+                yield
+            else:
+                with pin_vcpus(pid, groups[0], q):
+                    yield
         finally:
             if not api.SetProcessAffinityMask(handle, saved):
                 raise c.WinError()

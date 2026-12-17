@@ -18,6 +18,7 @@ namespace Lite
         public int RamGiB = -1, AvailableMiB = -1, CommitFreeMiB = -1, FreeGiB = -1, Cores = -1;
         public int WslMemoryMiB = -1, CacheMiB = 2048;
         public long LargeCacheMask;
+        public int InheritedGuestLimit, LocalGuestLimit;
     }
 
     // Advisory preflight. Inspect on a worker thread. Nothing here boots a distro or edits settings.
@@ -86,7 +87,10 @@ namespace Lite
             }
             catch { }
             try { pc.Cores = FastCores(); } catch { }
-            pc.LargeCacheMask = LargeCacheMask();
+            CpuPlan plan = ReadCpuPlan();
+            pc.LargeCacheMask = plan.LargeMask;
+            pc.InheritedGuestLimit = plan.InheritedLimit;
+            pc.LocalGuestLimit = plan.LocalLimit;
             try
             {
                 List<string> names = new List<string>();
@@ -136,94 +140,150 @@ namespace Lite
                     RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
 
-        // Detect the group only. Never change the process or thread affinity here.
+        // A single topology snapshot describes both the existing affinity and
+        // any optional placement. Never change the process or thread affinity here.
+        internal struct CpuPlan
+        {
+            internal long LargeMask;
+            internal int LocalLimit, InheritedLimit;
+
+            internal int Limit(long targetMask)
+            {
+                if (targetMask == 0) return InheritedLimit;
+                return targetMask == LargeMask ? LocalLimit : -1;
+            }
+        }
+
         public static long LargeCacheMask()
+        {
+            return ReadCpuPlan().LargeMask;
+        }
+
+        // Zero leaves the guest CPU count on upstream automatic.
+        internal static int GuestCpuLimit(bool useLargeCache, out long targetMask)
+        {
+            CpuPlan plan = ReadCpuPlan();
+            targetMask = useLargeCache ? plan.LargeMask : 0;
+            return plan.Limit(targetMask);
+        }
+
+        static CpuPlan ReadCpuPlan()
         {
             try
             {
-                if (IntPtr.Size != 8 || GetActiveProcessorGroupCount() != 1) return 0;
+                if (IntPtr.Size != 8 || GetActiveProcessorGroupCount() != 1) return new CpuPlan();
                 IntPtr process = GetCurrentProcess();
                 ushort emulation, native;
                 UIntPtr allowed, system;
                 uint sets;
                 if (!IsWow64Process2(process, out emulation, out native) || native != 0x8664 || emulation != 0
                     || !GetProcessAffinityMask(process, out allowed, out system)
-                    || !GetProcessDefaultCpuSets(process, IntPtr.Zero, 0, out sets) || sets != 0) return 0;
+                    || !GetProcessDefaultCpuSets(process, IntPtr.Zero, 0, out sets) || sets != 0) return new CpuPlan();
 
                 const int RelationAll = 0xffff;
                 int length = 0;
                 GetLogicalProcessorInformationEx(RelationAll, IntPtr.Zero, ref length);
-                if (length <= 0 || length > 4 * 1024 * 1024) return 0;
+                if (length <= 0 || length > 4 * 1024 * 1024) return new CpuPlan();
                 int capacity = length;
                 IntPtr data = Marshal.AllocHGlobal(capacity);
                 try
                 {
                     if (!GetLogicalProcessorInformationEx(RelationAll, data, ref length)
-                        || length <= 0 || length > capacity) return 0;
+                        || length <= 0 || length > capacity) return new CpuPlan();
                     byte[] records = new byte[length];
                     Marshal.Copy(data, records, 0, length);
-                    return SelectLargeCache(records, allowed.ToUInt64(), system.ToUInt64(),
-                        Environment.GetEnvironmentVariable("VPHONE_CPUS"));
+                    return ParseCpuPlan(records, allowed.ToUInt64(), system.ToUInt64(),
+                        Environment.GetEnvironmentVariable("VPHONE_CPUS"),
+                        Environment.GetEnvironmentVariable("VPHONE_SMP_CORES"));
                 }
                 finally { Marshal.FreeHGlobal(data); }
             }
-            catch { return 0; } // Older Windows versions may lack the CPU-set or architecture queries.
+            catch { return new CpuPlan(); } // Older Windows may lack the CPU-set or architecture queries.
+        }
+
+        internal static long SelectLargeCache(byte[] records, ulong allowed, ulong system, string cpuOverride)
+        {
+            return ParseCpuPlan(records, allowed, system, cpuOverride, null).LargeMask;
         }
 
         // x64 SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX records. Reject partial coverage,
         // mixed core types and any cache boundary that would split a physical core.
-        internal static long SelectLargeCache(byte[] records, ulong allowed, ulong system, string cpuOverride)
+        internal static CpuPlan ParseCpuPlan(byte[] records, ulong allowed, ulong system,
+            string cpuOverride = null, string smpOverride = null)
         {
-            if (records == null || system == 0 || allowed != system || !String.IsNullOrEmpty(cpuOverride)) return 0;
+            CpuPlan automatic = new CpuPlan();
+            if (records == null || allowed == 0 || (allowed & ~system) != 0 || !String.IsNullOrEmpty(cpuOverride))
+                return automatic;
+            bool restricted = allowed != system;
+            if (restricted && !String.IsNullOrEmpty(smpOverride)) return automatic;
             var cores = new List<ulong>();
-            ulong covered = 0;
+            ulong covered = 0, cacheCoverage = 0;
             int rank = -1, caches = 0;
             ulong[] masks = new ulong[2];
             uint[] sizes = new uint[2];
             for (int pos = 0; pos < records.Length; )
             {
-                if (records.Length - pos < 8) return 0;
+                if (records.Length - pos < 8) return automatic;
                 int kind = BitConverter.ToInt32(records, pos);
                 int size = BitConverter.ToInt32(records, pos + 4);
-                if (size < 8 || size > records.Length - pos || (size & 7) != 0) return 0;
+                if (size < 8 || size > records.Length - pos || (size & 7) != 0) return automatic;
                 if (kind == 0) // RelationProcessorCore
                 {
                     if (size != 48 || BitConverter.ToUInt16(records, pos + 30) != 1
-                        || BitConverter.ToUInt16(records, pos + 40) != 0) return 0;
+                        || BitConverter.ToUInt16(records, pos + 40) != 0) return automatic;
                     int efficiency = records[pos + 9];
-                    if (rank >= 0 && efficiency != rank) return 0;
+                    if (rank >= 0 && efficiency != rank) return automatic;
                     rank = efficiency;
                     ulong core = BitConverter.ToUInt64(records, pos + 32);
-                    if (core == 0 || (covered & core) != 0) return 0;
+                    if (core == 0 || (covered & core) != 0) return automatic;
                     covered |= core;
                     cores.Add(core);
                 }
                 else if (kind == 2) // RelationCache. Older Windows leaves GroupCount reserved (zero).
                 {
                     if (size != 56 || BitConverter.ToUInt16(records, pos + 38) > 1
-                        || BitConverter.ToUInt16(records, pos + 48) != 0) return 0;
+                        || BitConverter.ToUInt16(records, pos + 48) != 0) return automatic;
                     if (records[pos + 8] == 3)
                     {
-                        if (caches == 2 || BitConverter.ToUInt32(records, pos + 16) != 0) return 0; // CacheUnified
-                        sizes[caches] = BitConverter.ToUInt32(records, pos + 12);
-                        masks[caches] = BitConverter.ToUInt64(records, pos + 40);
+                        ulong mask = BitConverter.ToUInt64(records, pos + 40);
+                        if (mask == 0 || (mask & cacheCoverage) != 0
+                            || BitConverter.ToUInt32(records, pos + 16) != 0) return automatic; // CacheUnified
+                        cacheCoverage |= mask;
+                        if (caches < 2)
+                        {
+                            sizes[caches] = BitConverter.ToUInt32(records, pos + 12);
+                            masks[caches] = mask;
+                        }
                         caches++;
                     }
                 }
                 pos += size;
             }
-            if (covered != system || caches != 2 || (masks[0] & masks[1]) != 0
-                || (masks[0] | masks[1]) != system || sizes[0] == sizes[1]) return 0;
+            if (covered != system || (caches != 0 && cacheCoverage != system)) return automatic;
+            if (restricted)
+            {
+                // One or both SMT siblings can be available. Count each physical
+                // core once and keep the upstream minimum of two guest CPUs.
+                int available = 0;
+                foreach (ulong core in cores) if ((allowed & core) != 0) available++;
+                return new CpuPlan { InheritedLimit = available < 8 ? Math.Max(2, available) : 0 };
+            }
+            if (caches != 2 || sizes[0] == sizes[1]) return automatic;
             int large = sizes[0] > sizes[1] ? 0 : 1;
-            if (sizes[large] < (96u << 20) || sizes[1 - large] < (32u << 20)) return 0;
+            if (sizes[large] < (96u << 20) || sizes[1 - large] < (32u << 20)) return automatic;
             int count = 0;
             foreach (ulong core in cores)
             {
                 ulong part = core & masks[large];
                 if (part == core) count++;
-                else if (part != 0) return 0;
+                else if (part != 0) return automatic;
             }
-            return count >= 8 && cores.Count - count >= 8 ? unchecked((long)masks[large]) : 0;
+            int other = cores.Count - count;
+            bool sixEach = count == 6 && other == 6;
+            if (!sixEach && (count < 8 || other < 8)) return automatic;
+            // The 6+6 option is manual. If chosen, always pair it with -Smp 6,
+            // including when the upstream automatic physical-core cap is disabled.
+            return new CpuPlan { LargeMask = unchecked((long)masks[large]), LocalLimit = sixEach ? 6 : 0 };
         }
 
         // The upstream launcher gives the guest the highest efficiency class.
