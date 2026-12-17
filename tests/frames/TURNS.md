@@ -43,4 +43,4 @@ Follow the [frame instructions](README.md). After app launch testing, use `--set
 
 Count turns strictly after each gap start and up to and including its end. A 12-second drag has 11 interior returns and 12 opposite turns at 500 ms. At 480 ms it has 12 of each. Only the finger position is scheduled. The list could bounce or stop moving earlier.
 
-The next test should time guest frame arrival, renderer submission and presentation against the same clock. Compare the two directions with the same content visible. Keep both list positions in the benchmark and never count duplicate frames as smoother motion.
+The [follow-up timing study](FLOW.md) tracked the host display path from the display request through presentation. Most of the delay preceded the display request. Compare the two directions with the same content visible. Keep both list positions in the benchmark and never count duplicate frames as smoother motion.

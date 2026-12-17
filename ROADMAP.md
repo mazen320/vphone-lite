@@ -31,7 +31,7 @@ The [three-boot launch study](tests/phone/PHASES.md) found that the interval fro
 
 ## 3. Fix frame spikes at their source
 
-Start with [the top-of-list turn](tests/frames/TURNS.md). A long gap overlapped every return to the starting finger position in the eight main top-of-list drags. Compare the opposite turn on the same clock.
+The [two-boot timing study](tests/frames/FLOW.md) placed 98.8% of long-gap time before the next host display request. Trace guest frame production and earlier GPU work during [the top-of-list turn](tests/frames/TURNS.md). A long gap overlapped every return to the starting finger position in the eight main top-of-list drags. Compare the opposite turn on the same clock.
 
 - Align guest updates, CPU waits, graphics requests, shader compilation, GPU work and presentation on one clock. For each long gap, identify the first stage that ran late. Separate intentional still frames and gesture boundaries.
 - Measure lock contention on writes to the virtual graphics device and time waiting for the renderer. Keep synchronization intact until a trace shows a material delay and concurrency tests cover the proposed change.

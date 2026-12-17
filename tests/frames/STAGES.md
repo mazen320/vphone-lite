@@ -2,6 +2,8 @@
 
 The [Vulkan layer](README.md) measures the start and end of each presentation call. This optional developer build adds nine markers in the host display path. Both use the Windows performance counter. Compare markers inside each long gap to find which intervals warrant further profiling.
 
+See the [two-boot Settings results](FLOW.md) for timing breakdowns and remaining uncertainties.
+
 ## Make the test build
 
 Use the [native build instructions](../../native/README.md). From MSYS2 CLANG64, give the script a new folder without spaces. It applies [the renderer hooks](renderer.patch) to the pinned reims-vgpu source and adds the [Windows recorder](stages.rs) to the candidate only.
@@ -63,3 +65,9 @@ The recorder reserves a 1 MiB event array in a process-lifetime Windows mapping 
 Repeat the test separately with `--activity`. This calls Windows `QueryThreadCycleTime` on each application CPU thread after each clocked move. Sampling adds work to the sender. The test records the longest counter read and the time between sending a move and receiving a reply. A QMP reply confirms command processing on the host. It cannot establish when iOS consumed the input.
 
 The report compares pairs of consecutive samples entirely inside one long presentation gap with pairs entirely outside long gaps. It excludes pairs that straddle boundaries and those outside the first and last complete presentation calls. Each rate divides the sum of counter differences by the sum of the covered sample durations. The busiest-thread rate uses the largest individual delta in each pair. It may select different threads over time. Rates reflect cycles charged to the host threads, including translation and emulator work. They cannot measure guest instructions, CPU frequency or elapsed CPU time. Compare the two groups within each drag. A group without qualifying pairs has no rate.
+
+For a series captured with `--activity`, export the two sets of rates together. Each row covers one measured drag. A group with zero pairs has empty timing columns.
+
+```powershell
+python -B tests/frames/pipeline.py --activity .build/activity.json | Set-Content -Encoding ascii .build/activity.csv
+```

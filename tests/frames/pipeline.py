@@ -1,8 +1,9 @@
-"""Export relative renderer timings for 50 ms gaps in a completed --stages drag series."""
+"""Export 50 ms renderer gaps or per-drag CPU activity from a completed --stages series."""
 import argparse
 from bisect import bisect_left
 import csv
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -16,6 +17,11 @@ SPANS = ("previous_return", "before_request", "display_wait", "frame_setup", "di
 FIELDS = (["run", "round", "scheduling", "gap", "duration_us", "at_turn",
            "first_request_us", "first_callback_us"] +
           [key + "_count" for key in ORDER] + [key + "_us" for key in SPANS])
+ACTIVITY = ("threads", "moves", "excluded_pairs", "longest_ack_us", "longest_read_us")
+GROUP = ("pairs", "covered_us", "cycles_per_us", "max_thread_cycles_per_us",
+         "median_ack_us", "p95_ack_us")
+ACTIVITY_FIELDS = (["run", "round", "scheduling", "gaps_50", *ACTIVITY] +
+                   [side + "_" + key for side in ("inside", "outside") for key in GROUP])
 
 
 def times(values, expected):
@@ -61,23 +67,79 @@ def intervals(pipeline, calls, long_count):
         yield [duration, int(gap["at_turn"]), *first, *counts, *spans]
 
 
-def rows(run, doc):
+def counter(data, key):
+    value = data.get(key)
+    if type(value) is not int or value < 0:
+        raise ValueError(f"Expected a nonnegative integer for {key}")
+    return value
+
+
+def activity_values(scroll):
+    """Keep both populations on one row, even for a drag without long gaps."""
+    data = scroll.get("activity")
+    if not isinstance(data, dict):
+        raise ValueError("Expected a measured --activity round")
+    threads, moves, excluded, longest, read = [counter(data, k) for k in ACTIVITY]
+    if not threads or moves < 2 or moves != counter(scroll, "input_events"):
+        raise ValueError("Invalid thread or move count")
+    pipeline = scroll["pipeline"]
+    queue = pipeline["queue_us"]
+    # intervals() has validated the gap boundaries. As in activity.py, use the
+    # rounded queue stamps themselves to avoid one-microsecond duration errors.
+    inside = sum(queue[bisect_left(queue, g["start_us"]) + 1] - g["start_us"]
+                 for g in pipeline["gaps"])
+    values = [len(pipeline["gaps"]), threads, moves, excluded, longest, read]
+    accounted = excluded
+    for side, available in (("inside", inside), ("outside", queue[-1] - queue[0] - inside)):
+        group = data.get(side)
+        if not isinstance(group, dict):
+            raise ValueError("Expected both activity groups")
+        pairs = counter(group, "pairs")
+        accounted += pairs
+        if not pairs:
+            if any(k in group for k in GROUP[1:]):
+                raise ValueError("Unexpected measurements without sample pairs")
+            values.extend([0] + [None] * (len(GROUP) - 1))
+            continue
+        covered = counter(group, "covered_us")
+        p95 = counter(group, "p95_ack_us")
+        total, peak, median = (group.get(k) for k in GROUP[2:5])
+        if (any(type(v) not in (int, float) or not math.isfinite(v) or v < 0
+                for v in (total, peak, median))
+                or not pairs <= covered <= available or not median <= p95 <= min(longest, covered)
+                or peak > total or total > threads * (peak + 0.005) + 0.005):
+            raise ValueError("Inconsistent CPU rates, coverage or acknowledgements")
+        values.extend([pairs, covered, total, peak, median, p95])
+    if accounted != moves - 1:
+        raise ValueError("Activity pairs do not match the move count")
+    return values
+
+
+def rows(run, doc, activity=False):
     for meta, row in zip(observations(run, doc), doc["rows"]):
         s = row["scroll"]
         p = s["presents"]
-        values = intervals(s["pipeline"], p["calls"], p["at_least_50ms"])
+        values = intervals(s["pipeline"], counter(p, "calls"), counter(p, "at_least_50ms"))
+        if activity:
+            if p["calls"] < 2:
+                raise ValueError("Expected at least two queue calls")
+            list(values)  # Validate the stage trace even though no per-gap rows are written.
+            yield [run, meta[1], row["mode"], *activity_values(s)]
+            continue
         for i, record in enumerate(values, 1):
             yield [run, meta[1], row["mode"], i, *record]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--activity", action="store_true",
+                        help="Export one row per --activity drag, comparing pairs inside and outside long gaps")
     parser.add_argument("files", type=Path, nargs="+")
     args = parser.parse_args()
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(FIELDS)
+    writer.writerow(ACTIVITY_FIELDS if args.activity else FIELDS)
     for path in args.files:
-        writer.writerows(rows(path.stem, json.loads(path.read_text(encoding="utf8"))))
+        writer.writerows(rows(path.stem, json.loads(path.read_text(encoding="utf8")), args.activity))
 
 
 if __name__ == "__main__":
