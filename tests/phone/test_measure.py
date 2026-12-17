@@ -168,13 +168,16 @@ class DragTests(unittest.TestCase):
         log.open.side_effect = lambda *args: io.BytesIO()
         for enabled in (False, True):
             ticks = [9000, 9001, 9002, 15000, 15001] if enabled else [9000, 15001]
-            with patch("measure.drag", side_effect=gesture), \
+            # The mocked drag returns immediately, even on a coarse host clock.
+            with patch("measure.time.monotonic", side_effect=[8.9, 9, 15.001]), \
+                 patch("measure.drag", side_effect=gesture), \
                  patch("measure.active_scroll", return_value={"guest": {"samples": 6}}), \
                  patch("presents.ticks", side_effect=ticks), patch("presents.snapshot"), \
                  patch("presents.header", return_value=(1000, 3)), patch("presents.summarize"):
                 bench = Mock()
                 bench.cpu_seconds.side_effect = [2, 3]
                 result = scroll(bench, None, self, 1, log, 6, True, True, hid=enabled)
+                self.assertEqual(result["cores"], 0.167)
             if enabled:
                 self.assertEqual(result["hid"], dict(begin_ns=9000000000, end_ns=15001000000,
                                                      release_us=6000000, moves_us=[[1000, 2000]]))
