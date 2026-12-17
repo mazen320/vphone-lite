@@ -1,5 +1,7 @@
 # Frame pacing and CPU limits
 
+The [follow-up on long gaps at the top of Settings](TURNS.md) tests a different memory lookup and two gesture timings. It includes the individual gaps for all 20 drags.
+
 The [smaller phone profile results](../phone/MEMORY.md) cover separate trials. Their [per-drag data](memory.csv) are independent of the totals below.
 
 17 December 2026 · Windows 11 x64 · Ryzen 9 9950X3D · 64 GB installed · RTX 3080 · 144 Hz desktop · iPhone 16, iOS 27.0.1 · vphone-windows 0.5.50

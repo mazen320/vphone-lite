@@ -1,5 +1,7 @@
 # Opening Settings from the Home Screen
 
+The [follow-up with 36 additional taps](PHASES.md) measures CPU and presentation work between the first change and recognizable content.
+
 17 December 2026 · Windows 11 x64 · Ryzen 9 9950X3D · 64 GB · RTX 3080 · iPhone 16 · iOS 27.0.1 · vphone-windows 0.5.50
 
 **Measure the app content as well as the transition.** A large screen change took about a second. The recognizable list of settings took several seconds. The delay between those two events is an important target for CPU and graphics profiling.

@@ -22,12 +22,16 @@ The thresholds for stalls, repetitions and test duration are engineering targets
 
 ## 2. Reduce CPU work on the launch path
 
+The [three-boot launch study](tests/phone/PHASES.md) found that the interval from the first change to recognizable Settings content accounted for a median 76.8% of launch time. The direct memory lookup showed no consistent advantage. Profile work during that interval before promoting changes to generated code.
+
 1. Profile indirect jumps, function returns, memory translation and time spent executing translated code. Measure diagnostics in a separate run so profiling overhead cannot become a claimed speedup.
 2. Test a small per-CPU cache for indirect calls with several common targets. Keep the one-target fast path. Verify code identity, CPU state, invalidations, memory protection and fallback on a miss. Reject it if extra generated code or cache clears undo the gain.
 3. Measure repeated translation after cache clears. Compare total time lost to regeneration with the cost of keeping and invalidating older code. Prefer selective retention only when it lowers long pauses and stays within the 16 GB budget.
 4. Prototype a [second translation tier](native/ARCHITECTURE.md) if the profile shows that a small number of repeated instruction paths dominate launch time. Compile new code quickly, then optimize only stable, frequently executed paths. Keep precise exceptions, self-modifying code, interrupts and multi-CPU memory ordering under differential tests.
 
 ## 3. Fix frame spikes at their source
+
+Start with [the top-of-list turn](tests/frames/TURNS.md). A long gap overlapped every return to the starting finger position in the eight main top-of-list drags. Compare the opposite turn on the same clock.
 
 - Align guest updates, CPU waits, graphics requests, shader compilation, GPU work and presentation on one clock. For each long gap, identify the first stage that ran late. Separate intentional still frames and gesture boundaries.
 - Measure lock contention on writes to the virtual graphics device and time waiting for the renderer. Keep synchronization intact until a trace shows a material delay and concurrency tests cover the proposed change.
