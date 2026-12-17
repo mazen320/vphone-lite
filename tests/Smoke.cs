@@ -10,6 +10,35 @@ using System.Threading;
 namespace Lite {
     internal class Smoke {
         static void Expect(bool pass,string name) { if(!pass)throw new Exception(name); }
+        // Opt in only on a clean runner. Invoke the pinned launch script with a
+        // stand-in executable, no phone window, and a temporary roaming profile.
+        static void LaunchCheck(Runtime rt) {
+            var folder=Path.Combine(rt.Root,"Test phone");
+            Directory.CreateDirectory(folder);
+            foreach (string name in new[]{"Disk.img","nvram.bin","AVPBooter.vresearch1.bin","AVPSEPBooter.vresearch1.bin"})
+                File.WriteAllBytes(Path.Combine(folder,name),new byte[]{0});
+            File.WriteAllText(Path.Combine(folder,"config.plist"),"<plist><dict><key>diskImage</key><string>Disk.img</string></dict></plist>");
+            File.WriteAllText(Path.Combine(folder,"ecid"),"123");
+            Expect(Checks.CheckPhone(folder)==null,"Fixture validation");
+            var capture=Path.Combine(rt.Root,"args.txt");
+            string previous=Environment.GetEnvironmentVariable("APPDATA");
+            try {
+                Environment.SetEnvironmentVariable("APPDATA",rt.Root);
+                Environment.SetEnvironmentVariable("LITE_TEST_CAPTURE",capture);
+                var exe=System.Reflection.Assembly.GetExecutingAssembly().Location;
+                var args=rt.StartArgs(folder,true)+" -NoBar -Qemu "+Runtime.Quote(exe);
+                Runtime.Run(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),args,rt.Home,2048,delegate{});
+                Expect(SpinWait.SpinUntil(()=>File.Exists(capture),10000),"Missing QEMU command capture");
+                string[] lines=File.ReadAllLines(capture);
+                Expect(lines.Contains("tcg,tb-size=2048"),"Cache size did not reach the launch command");
+                Expect(lines.Contains("copy"),"Safe graphics did not reach the launch command");
+                Expect(lines.Contains(folder.Replace('\\','/')+"/AVPBooter.vresearch1.bin"),"Wrong ROM path");
+                Console.WriteLine("Verified upstream launch arguments with synthetic files and a recording executable");
+            } finally {
+                Environment.SetEnvironmentVariable("APPDATA",previous);
+                Environment.SetEnvironmentVariable("LITE_TEST_CAPTURE",null);
+            }
+        }
         static void Render(Launcher app,string name,int w,int h) {
             var root=(Grid)app.Win.Content;
             root.Measure(new Size(w,h));root.Arrange(new Rect(0,0,w,h));root.UpdateLayout();
@@ -22,6 +51,12 @@ namespace Lite {
             Console.WriteLine("Rendered {0} {1} x {2}",name,w,h);
         }
         [STAThread] public static int Main(string[] args) {
+            var capture=Environment.GetEnvironmentVariable("LITE_TEST_CAPTURE");
+            if(!string.IsNullOrEmpty(capture) && args.Length>1 && args[0]=="-M") {
+                File.WriteAllLines(capture+".tmp",args.Concat(new []{Environment.GetEnvironmentVariable("VPHONE_HOST_MEMORY")}));
+                File.Move(capture+".tmp",capture);
+                return 0;
+            }
             if(args.Length==1 && args[0]=="--vulkan-probe") return VulkanProbe.Run();
             string root=Path.Combine(Directory.GetCurrentDirectory(),".build","test space "+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
@@ -53,6 +88,7 @@ namespace Lite {
                     long size=files.Sum(file=>new FileInfo(file).Length);
                     Console.WriteLine("Verified {0} files / {1} bytes",files.Length,size);
                     Expect(files.Length==195 && size==180627621,"Unexpected runtime size");
+                    if(args.Length==3 && args[2]=="--launch-check") LaunchCheck(rt);
                     File.AppendAllText(Path.Combine(rt.Home,"vphone.ps1")," ");
                     bool rejected=false;
                     try{rt.Ensure(null,delegate{},CancellationToken.None);}catch(IOException){rejected=true;}

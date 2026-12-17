@@ -31,7 +31,7 @@ jobs:
           curl.exe --fail --silent --show-error --location --retry 3 https://github.com/atomsprout/vphone-windows/releases/download/v0.5.43/vphone-windows-0.5.43-setup.exe --output $sample
           if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $sample).Hash -ne 'dc6c5340f27a72384820f8b55e79eabdeb1c2c66b4d3e6876924058861bcc363') { throw 'Release hash mismatch' }
           Expand-Archive dist/vphone-lite-windows-x64.zip .build/package
-          & .\.build\Smoke.exe (Resolve-Path .build/package).Path $sample
+          & .\.build\Smoke.exe (Resolve-Path .build/package).Path $sample --launch-check
           if ($LASTEXITCODE) { throw 'Runtime integration failed' }
           & .\.build\package\lite-engine.exe unpack $sample .build/runtime
           if ($LASTEXITCODE) { throw 'Engine unpack failed' }
