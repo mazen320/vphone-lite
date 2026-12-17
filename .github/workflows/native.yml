@@ -7,6 +7,8 @@ on:
       - 'native/*.patch'
       - 'native/*.sh'
       - 'tests/tcg/*.py'
+      - 'tests/frames/renderer.patch'
+      - 'tests/frames/stages.rs'
       - '.github/workflows/native.yml'
 permissions:
   contents: read
@@ -40,6 +42,7 @@ jobs:
         env:
           JOBS: 3
           LITE_BUILD_FIXED_TLB: 1
+          LITE_BUILD_STAGES: 1
         run: |
           set -euo pipefail
           bash native/build-pair.sh .build/pair

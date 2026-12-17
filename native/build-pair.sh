@@ -5,6 +5,8 @@ lite=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 work=${1:-"$lite/.build/pair"}
 jobs=${JOBS:-8}
 fixed_tlb=${LITE_BUILD_FIXED_TLB:-0}
+stages=${LITE_BUILD_STAGES:-0}
+[[ $stages == 0 || $stages == 1 ]] || { echo 'Expected LITE_BUILD_STAGES=0 or 1' >&2; exit 1; }
 [[ $fixed_tlb == 0 || $fixed_tlb == 1 ]] || { echo 'Expected LITE_BUILD_FIXED_TLB=0 or 1' >&2; exit 1; }
 [[ ${MSYSTEM:-} == CLANG64 ]] || { echo 'Run in MSYS2 CLANG64.' >&2; exit 1; }
 [[ $jobs =~ ^[1-9][0-9]?$ ]] || { echo 'Invalid JOBS value' >&2; exit 1; }
@@ -55,6 +57,11 @@ if [[ $fixed_tlb == 1 ]]; then
     git -C "$cpu" apply "$lite/native/fixed-tlb.patch"
 fi
 git -C "$gpu" apply "$lite/native/creation-cache.patch"
+if [[ $stages == 1 ]]; then
+    renderer="$work/source/external/reims-vgpu"
+    git -C "$renderer" apply "$lite/tests/frames/renderer.patch"
+    cp "$lite/tests/frames/stages.rs" "$renderer/crates/reims-vgpu-vulkan/src/lite_stages.rs"
+fi
 build_one candidate
 python -B "$lite/tests/tcg/arena.py" reference/qemu-system-aarch64.exe \
     candidate/qemu-system-aarch64.exe

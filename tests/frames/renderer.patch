@@ -1,0 +1,131 @@
+diff --git a/crates/reims-vgpu-core/src/display/frame.rs b/crates/reims-vgpu-core/src/display/frame.rs
+index c039148..a55084c 100644
+--- a/crates/reims-vgpu-core/src/display/frame.rs
++++ b/crates/reims-vgpu-core/src/display/frame.rs
+@@ -73,6 +73,7 @@ impl<P: Platform> DisplayCore<P> {
+         color_matrix: Option<&dyn ColorMatrix>,
+         completion: Box<dyn FnOnce() + Send>,
+     ) -> RaiseResult<()> {
++        crate::trace::lite_stage(1);
+         let mut g = self.display_mutex.lock();
+         // present: frames in flight, waited for next
+         crate::trace::event(
+@@ -80,6 +81,7 @@ impl<P: Platform> DisplayCore<P> {
+             &[u64::from(self.in_flight_frame_count.load(Ordering::SeqCst))],
+         );
+         self.wait_for_pending_frames(&mut g);
++        crate::trace::lite_stage(2);
+         // presented: frames in flight were waited for
+         crate::trace::event("presented", &[]);
+         if self.guest_color_space_dirty() {
+@@ -166,6 +168,7 @@ impl<P: Platform> DisplayCore<P> {
+         // A load and a store of the count.
+         let guest = self.guest_present_count().wrapping_add(1);
+         self.props.set_guest_present_count(guest);
++        crate::trace::lite_stage(3);
+         // DATA_ADD coalesces: several signals, one handler call.
+         match &*self.new_frame_event_source.lock() {
+             Some(source) => source.merge(1),
+diff --git a/crates/reims-vgpu-core/src/trace.rs b/crates/reims-vgpu-core/src/trace.rs
+index 8574a92..fdd8b52 100644
+--- a/crates/reims-vgpu-core/src/trace.rs
++++ b/crates/reims-vgpu-core/src/trace.rs
+@@ -21,6 +21,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
+ 
+ use crate::sync::Mutex;
+ 
++// Instrumented build only. Each site supplies a fixed marker, never guest data.
++static LITE_STAGE: OnceLock<fn(u8)> = OnceLock::new();
++
++pub fn install_lite_stage(record: fn(u8)) {
++    let _ = LITE_STAGE.set(record);
++}
++
++#[inline]
++pub fn lite_stage(id: u8) {
++    if let Some(record) = LITE_STAGE.get() {
++        record(id);
++    }
++}
++
+ /// The environment variable naming the file.
+ pub const ENV_VAR: &str = "REIMS_VGPU_TRACE";
+ 
+diff --git a/crates/reims-vgpu-vulkan/src/lib.rs b/crates/reims-vgpu-vulkan/src/lib.rs
+index 2e2e7b2..35b05ff 100644
+--- a/crates/reims-vgpu-vulkan/src/lib.rs
++++ b/crates/reims-vgpu-vulkan/src/lib.rs
+@@ -27,6 +27,8 @@ pub mod answer;
+ pub mod api;
+ pub(crate) mod awake;
+ pub mod gpu;
++#[cfg(windows)]
++mod lite_stages;
+ #[cfg(target_os = "linux")]
+ pub mod host_gpus;
+ pub mod os;
+diff --git a/crates/reims-vgpu-vulkan/src/platform.rs b/crates/reims-vgpu-vulkan/src/platform.rs
+index 181cded..6a164e1 100644
+--- a/crates/reims-vgpu-vulkan/src/platform.rs
++++ b/crates/reims-vgpu-vulkan/src/platform.rs
+@@ -342,6 +342,8 @@ pub(crate) fn device_options() -> &'static rt::DeviceOptions {
+         let mut options = rt::DeviceOptions::default();
+         crate::os::add_window_extensions(&mut options);
+         options.gpu_times_from_host = true;
++        #[cfg(windows)]
++        crate::lite_stages::install();
+         // VPHONE_PIXEL_INTERLOCK=0 makes the device without `VK_EXT_fragment_shader_interlock`, so
+         // framebuffer fetch goes through input attachments, the runtime's path for a device that
+         // has no interlock. A diagnostic for a driver that times out in the interlock's passes
+diff --git a/crates/reims-vgpu-vulkan/src/swapchain.rs b/crates/reims-vgpu-vulkan/src/swapchain.rs
+index d929079..b24183a 100644
+--- a/crates/reims-vgpu-vulkan/src/swapchain.rs
++++ b/crates/reims-vgpu-vulkan/src/swapchain.rs
+@@ -1062,6 +1062,7 @@ impl Swapchain {
+         else {
+             return;
+         };
++        reims_vgpu_core::trace::lite_stage(8);
+         let waits = [image.ready];
+         let chains = [chain.raw];
+         let indices = [frame.index];
+diff --git a/crates/reims-vgpu/src/stats.rs b/crates/reims-vgpu/src/stats.rs
+index 65773f5..0ebf6cc 100644
+--- a/crates/reims-vgpu/src/stats.rs
++++ b/crates/reims-vgpu/src/stats.rs
+@@ -263,6 +263,7 @@ fn wrap(
+ fn counting(stats: &Arc<DisplayStats>, inner: NewFrameFn) -> NewFrameFn {
+     let stats = Arc::clone(stats);
+     Arc::new(move || {
++        reims_vgpu_core::trace::lite_stage(4);
+         stats.guest_present();
+         inner();
+     })
+diff --git a/crates/reims-vgpu/src/window/vulkan/swapchain.rs b/crates/reims-vgpu/src/window/vulkan/swapchain.rs
+index 3e6b16d..480486c 100644
+--- a/crates/reims-vgpu/src/window/vulkan/swapchain.rs
++++ b/crates/reims-vgpu/src/window/vulkan/swapchain.rs
+@@ -178,11 +178,13 @@ impl Presenter for SwapchainPresenter {
+         decoration: Option<&Decoration>,
+     ) -> Drawn {
+         entry::run(|_| {
++            reims_vgpu_core::trace::lite_stage(5);
+             let frame = match self.swapchain.acquire(drawable) {
+                 Acquired::Image(frame) => frame,
+                 Acquired::Retry => return Drawn::Retry,
+                 Acquired::Failed => return Drawn::Ended,
+             };
++            reims_vgpu_core::trace::lite_stage(6);
+             let extent = self.swapchain.extent().unwrap_or(drawable);
+             let region = fit(region, drawable, extent);
+             let fitted;
+@@ -208,7 +210,9 @@ impl Presenter for SwapchainPresenter {
+             let Some(command_buffer) = image.ready else {
+                 return Drawn::Nothing;
+             };
++            reims_vgpu_core::trace::lite_stage(7);
+             self.swapchain.present(frame, command_buffer);
++            reims_vgpu_core::trace::lite_stage(9);
+             Drawn::Presented
+         })
+     }

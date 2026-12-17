@@ -146,7 +146,11 @@ def drag(q, start, duration, clocked=False, now=time.monotonic, sleep=time.sleep
         q.touch(0.5, release_y, False)
 
 
-def scroll(bench, report, q, pid, log, duration, clocked=False, frames=False, leg_ms=500):
+def scroll(bench, report, q, pid, log, duration, clocked=False, frames=False, leg_ms=500,
+           trace_stages=False):
+    if trace_stages:
+        import stages
+        _, first_stage = stages.header(stages.snapshot(pid))
     if frames:
         import presents
         _, initial = presents.header(presents.snapshot(pid))
@@ -169,7 +173,13 @@ def scroll(bench, report, q, pid, log, duration, clocked=False, frames=False, le
         raise RuntimeError("Missing frame samples. Use REIMS_VGPU_STATS=1 at launch.")
     data.update(input_events=sent, skipped_targets=skipped, cores=round(cpu_used/elapsed, 3))
     if frames:
-        data["presents"] = presents.summarize(presents.snapshot(pid), initial, begin, finish, clocked, leg_ms)
+        trace = presents.snapshot(pid)
+        data["presents"] = presents.summarize(trace, initial, begin, finish, clocked, leg_ms)
+        if trace_stages:
+            data["pipeline"] = stages.summarize(stages.snapshot(pid), first_stage, begin, finish,
+                                                trace, initial, leg_ms)
+            if not all(data["pipeline"]["counts"].values()):
+                raise RuntimeError("Missing renderer stage. Check the developer build and frame statistics.")
     return data
 
 
@@ -212,7 +222,8 @@ def run(bench, report, q, pid, tmp, options):
     position_list(q, options.position)
     before = bench.screen_sample(q, tmp)
     counters = storage_counts(q)
-    frame = scroll(bench, report, q, pid, log, options.seconds, options.clocked, options.frames, options.leg_ms)
+    frame = scroll(bench, report, q, pid, log, options.seconds, options.clocked, options.frames,
+                   options.leg_ms, options.stages)
     frame["io"] = storage_delta(counters, storage_counts(q))
     after = bench.screen_sample(q, tmp)
     frame["changed_fraction"] = round(bench.changed_fraction(before, after), 4)
@@ -285,12 +296,16 @@ def main():
     p.add_argument("--warmup", action="store_true",
                    help="Record a separate first round, excluded from the summary")
     p.add_argument("--frames", action="store_true", help="Read the opt-in Vulkan timing layer")
+    p.add_argument("--stages", action="store_true",
+                   help="Read the test renderer timeline alongside the Vulkan layer")
     p.add_argument("--jit", action="store_true",
                    help="Read QEMU translation cache counters before and after the experiment")
     p.add_argument("--arena", action="store_true", help="With --jit, record Windows translation record commits")
     opts = p.parse_args()
     if opts.arena and not opts.jit:
         p.error("--arena requires --jit")
+    if opts.stages and not (opts.frames and opts.clocked):
+        p.error("--stages requires --frames and --clocked")
     if not 100 <= opts.leg_ms <= 4000 or (opts.leg_ms != 500 and not opts.clocked):
         p.error("Use --clocked with a leg length between 100 and 4000 ms.")
     modes = {"0": "original", "1": "large_l3", "2": "per_core", "3": "small_l3"}
@@ -311,6 +326,9 @@ def main():
     if not ready.get("data_migration_done") or (ready.get("pending") and not ready.get("setup_done")):
         raise RuntimeError("Device setup has not finished.")
     pid = int(state["Pid"])
+    if opts.stages:
+        import stages
+        stages.header(stages.snapshot(pid))
     rows = []
     print("Settling", opts.settle, "s", flush=True)
     time.sleep(opts.settle)
