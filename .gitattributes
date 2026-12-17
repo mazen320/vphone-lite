@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.ps1 text eol=crlf
 *.png binary
+*.patch -text -whitespace
+*.sh text eol=lf

@@ -1,0 +1,64 @@
+--- a/tcg/i386/tcg-target.c.inc
++++ b/tcg/i386/tcg-target.c.inc
+@@ -414,6 +414,7 @@
+ #define OPC_PUSH_r32	(0x50)
+ #define OPC_PUSH_Iv	(0x68)
+ #define OPC_PUSH_Ib	(0x6a)
++#define OPC_RORX        (0xf0 | P_EXT3A | P_SIMDF2)
+ #define OPC_RET		(0xc3)
+ #define OPC_SETCC	(0x90 | P_EXT | P_REXB_RM) /* ... plus cc */
+ #define OPC_SHIFT_1	(0xd1)
+@@ -2297,6 +2298,8 @@
+ # define setup_guest_base_seg()  0
+ #endif
+ 
++static bool lite_tlb_index;
++
+ #define MIN_TLB_MASK_TABLE_OFS  INT_MIN
+ 
+ /*
+@@ -2345,12 +2348,28 @@
+         }
+     }
+ 
+-    tcg_out_mov(s, tlbtype, TCG_REG_L0, addr);
+-    tcg_out_shifti(s, SHIFT_SHR + tlbrexw, TCG_REG_L0,
+-                    TARGET_PAGE_BITS - CPU_TLB_ENTRY_BITS);
+-
+-    tcg_out_modrm_offset(s, OPC_AND_GvEv + trexw, TCG_REG_L0, TCG_AREG0,
+-                            fast_ofs + offsetof(CPUTLBDescFast, mask));
++    /*
++     * The largest dynamic TLB has 2^(32 - TARGET_PAGE_BITS) entries
++     * (accel/tcg/tlb-bounds.h). The byte-offset mask therefore selects
++     * only input bits TARGET_PAGE_BITS..31. A 32-bit rotate puts the
++     * page offset in the unused bits before the mask discards it. The
++     * zero-extending AND retains the current per-CPU mask on every hit.
++     * The tag compare and all fault paths still see the full address.
++     */
++    if (lite_tlb_index && TARGET_PAGE_BITS >= CPU_TLB_ENTRY_BITS &&
++        TARGET_PAGE_BITS <= 22) {
++        tcg_out_vex_modrm(s, OPC_RORX, TCG_REG_L0, 0, addr);
++        tcg_out8(s, TARGET_PAGE_BITS - CPU_TLB_ENTRY_BITS);
++        tcg_out_modrm_offset(s, OPC_AND_GvEv, TCG_REG_L0, TCG_AREG0,
++                             fast_ofs + offsetof(CPUTLBDescFast, mask));
++    } else {
++        tcg_out_mov(s, tlbtype, TCG_REG_L0, addr);
++        tcg_out_shifti(s, SHIFT_SHR + tlbrexw, TCG_REG_L0,
++                        TARGET_PAGE_BITS - CPU_TLB_ENTRY_BITS);
++
++        tcg_out_modrm_offset(s, OPC_AND_GvEv + trexw, TCG_REG_L0, TCG_AREG0,
++                                fast_ofs + offsetof(CPUTLBDescFast, mask));
++    }
+ 
+     tcg_out_modrm_offset(s, OPC_ADD_GvEv + hrexw, TCG_REG_L0, TCG_AREG0,
+                             fast_ofs + offsetof(CPUTLBDescFast, table));
+@@ -5412,6 +5431,9 @@
+ 
+ static void tcg_target_init(TCGContext *s)
+ {
++    const char *index_mode = getenv("VPHONE_LITE_TLB_INDEX");
++    lite_tlb_index = TCG_TARGET_REG_BITS == 64 && have_bmi2 &&
++                     index_mode && !strcmp(index_mode, "1");
+     tcg_target_available_regs[TCG_TYPE_I32] = ALL_GENERAL_REGS;
+     if (TCG_TARGET_REG_BITS == 64) {
+         tcg_target_available_regs[TCG_TYPE_I64] = ALL_GENERAL_REGS;

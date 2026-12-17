@@ -17,7 +17,7 @@ using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("vphone lite")]
-[assembly: AssemblyVersion("0.1.0.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
 namespace Lite {
     internal sealed partial class Launcher {
         internal readonly Window Win;
@@ -33,7 +33,9 @@ namespace Lite {
         int page;
         string phone, target, build, local;
         int model, mode;
-        bool safe;
+        int graphics;
+        bool statistics, branches;
+        DispatcherTimer sessionTimer;
         CancellationTokenSource cancellation;
         readonly string[] models={"iPhone 16   ·   iOS 27.0.1","iPhone Duo   ·   iOS 27.1","iPad mini   ·   iPadOS 27.0.1"};
         readonly string[] ids={"iPhone17,3","iPhone19,4","iPad16,1"};
@@ -49,7 +51,7 @@ namespace Lite {
             details.Click+=(s,e)=>RuntimePage();
             ((Button)Win.FindName("Guide")).Click+=(s,e)=>Open(Repo+"#getting-started");
             Win.Closing+=(s,e)=>{
-                if(!busy) return;
+                if(!busy) { if(sessionTimer!=null)sessionTimer.Stop(); return; }
                 e.Cancel=true;
                 if(cancellation!=null && cancel!=null && cancel.IsEnabled && MessageBox.Show(Win,"Stop this operation safely? You can retry later.","Cancel operation",MessageBoxButton.YesNo)==MessageBoxResult.Yes) Cancel();
             };
@@ -103,6 +105,7 @@ namespace Lite {
                 Background=B(warning?"#FFF1D9":Light),Child=T(message,13,warning?Amber:Green)},14);
         }
         void Header(string section,string title,string note,Action returnTo) {
+            if(sessionTimer!=null){ sessionTimer.Stop();sessionTimer=null; }
             page++; body.Children.Clear();scroll.ScrollToTop(); previous=returnTo;
             back.Visibility=previous==null?Visibility.Collapsed:Visibility.Visible;
             details.IsEnabled=!busy && section!="RUNTIME";

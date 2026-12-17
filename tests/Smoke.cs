@@ -27,11 +27,12 @@ namespace Lite {
                 Environment.SetEnvironmentVariable("LITE_TEST_CAPTURE",capture);
                 var exe=System.Reflection.Assembly.GetExecutingAssembly().Location;
                 var args=rt.StartArgs(folder,true)+" -NoBar -Qemu "+Runtime.Quote(exe);
-                Runtime.Run(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),args,rt.Home,2048,delegate{});
+                Runtime.Run(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),args,rt.Home,2048,delegate{},new LaunchSettings(2,true));
                 Expect(SpinWait.SpinUntil(()=>File.Exists(capture),10000),"Missing QEMU command capture");
                 string[] lines=File.ReadAllLines(capture);
                 Expect(lines.Contains("tcg,tb-size=2048"),"Cache size did not reach the launch command");
                 Expect(lines.Contains("copy"),"Safe graphics did not reach the launch command");
+                Expect(lines.Contains("stats=1"),"Frame stats did not reach the launch command");
                 Expect(lines.Contains(folder.Replace('\\','/')+"/AVPBooter.vresearch1.bin"),"Wrong ROM path");
                 Console.WriteLine("Verified upstream launch arguments with synthetic files and a recording executable");
             } finally {
@@ -53,7 +54,8 @@ namespace Lite {
         [STAThread] public static int Main(string[] args) {
             var capture=Environment.GetEnvironmentVariable("LITE_TEST_CAPTURE");
             if(!string.IsNullOrEmpty(capture) && args.Length>1 && args[0]=="-M") {
-                File.WriteAllLines(capture+".tmp",args.Concat(new []{Environment.GetEnvironmentVariable("VPHONE_HOST_MEMORY")}));
+                File.WriteAllLines(capture+".tmp",args.Concat(new []{Environment.GetEnvironmentVariable("VPHONE_HOST_MEMORY"),
+                    "stats="+Environment.GetEnvironmentVariable("REIMS_VGPU_STATS")}));
                 File.Move(capture+".tmp",capture);
                 return 0;
             }
@@ -62,6 +64,32 @@ namespace Lite {
             Directory.CreateDirectory(root);
             try {
                 var rt=new Runtime(root,args[0]);
+                var start=new System.Diagnostics.ProcessStartInfo {UseShellExecute=false};
+                start.EnvironmentVariables.Clear();
+                new LaunchSettings(2,false).Apply(start);
+                Expect(start.EnvironmentVariables.Count==0,"Safe mode defaults");
+                new LaunchSettings(1,true).Apply(start);
+                Expect(start.EnvironmentVariables["M2V_KEPT_PIPELINES"]=="512" && start.EnvironmentVariables["REIMS_VGPU_STATS"]=="1","Graphics settings");
+                start.EnvironmentVariables["M2V_KEPT_PIPELINES"]="64";
+                new LaunchSettings(1,false).Apply(start);
+                Expect(start.EnvironmentVariables["M2V_KEPT_PIPELINES"]=="64","Explicit user choice");
+                start.EnvironmentVariables["VPHONE_FLAGS"]="1";
+                var native=new LaunchSettings(1,true,true,true);
+                native.Apply(start);
+                Expect(native.Native && start.EnvironmentVariables["VPHONE_CREATION_CACHE"]=="1024" &&
+                    start.EnvironmentVariables["VPHONE_LITE_SPLIT_CC"]=="1" && !start.EnvironmentVariables.ContainsKey("VPHONE_FLAGS"),"Native switch isolation");
+                Expect(!new LaunchSettings(2,true,true,true).Native && !new LaunchSettings(1,true,true,false).Native,"Stock fallback");
+                if(rt.HasNative) {
+                    Expect(File.Exists(rt.NativePath()),"Native checksum");
+                    var altered=new Runtime(root,root);
+                    var dir=Directory.CreateDirectory(Path.Combine(root,"native"));
+                    File.WriteAllText(Path.Combine(dir.FullName,"qemu-system-aarch64.exe"),"changed");
+                    try{altered.NativePath();throw new Exception("Accepted modified emulator");}catch(InvalidDataException){}
+                }
+                string stats="reims-vgpu stats: port 0: guest 61.5/s, max gap 32.2 ms; window 59.0/s, max gap 40.1 ms; window GPU -";
+                Expect(Launcher.FrameSummary(stats)==null,"Incomplete line");
+                var frame=Launcher.FrameSummary(stats+"\nreims-vgpu stats: port 0: guest 1.");
+                Expect(frame.Contains("61.5 fps")&&frame.Contains("59.0 fps")&&frame.Contains("40.1 ms"),"Frame data");
                 var app=new Application();
                 var l=new Launcher(rt);
                 var pc=new PcInfo { Cpu="8 performance cores",Gpu="Vulkan graphics",RamGiB=32,

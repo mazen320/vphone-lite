@@ -1,0 +1,175 @@
+"""Measure a dedicated, running local test phone. See README before use."""
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import socket
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+from topology import affinity
+
+HERE = Path(__file__).resolve().parent
+PINS = {
+    "app/vphoned.py": "e2fa00a701b27804a5ecae6a02f443b6e3572d13db67e8450f82ef812626450b",
+    "tools/bench.py": "3dc474d1de4a32b6cf91e2705dab20edc9335e8398ca414767f37359033d5ac0",
+}
+BUNDLES = ("com.apple.Preferences", "com.apple.mobilecal", "com.apple.mobilenotes")
+
+
+def module(name, path, digest=None):
+    if digest and hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest() != digest:
+        raise RuntimeError(f"Unexpected revision of {name}. Use the v0.5.43 checkout.")
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def session(vm):
+    running = Path(os.environ["APPDATA"]) / "vphone-windows" / "running.json"
+    state = json.loads(running.read_text(encoding="utf-8-sig"))
+    if not vm.samefile(state["VM"]) or not state.get("Started"):
+        raise RuntimeError("The active phone is not the specified test phone.")
+    # Check process identity, start time and both loopback ports before sending input.
+    check = r"""
+$ErrorActionPreference = 'Stop'
+$p = Get-Process -Id ([int]$env:LITE_PID)
+if ($p.ProcessName -ne 'qemu-system-aarch64' -or
+    $p.StartTime.ToUniversalTime().ToString('o') -ne $env:LITE_STARTED) { exit 1 }
+$ports = (Get-NetTCPConnection -State Listen -OwningProcess $p.Id).LocalPort
+if ($ports -notcontains [int]$env:LITE_QMP -or $ports -notcontains [int]$env:LITE_VSOCK) { exit 1 }
+"""
+    extra = {"LITE_"+k.upper(): str(state[k]) for k in ("Pid", "Started", "Qmp", "Vsock")}
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", check],
+                   env=dict(os.environ, **extra), check=True, timeout=25,
+                   creationflags=subprocess.CREATE_NO_WINDOW)
+    os.environ["VPHONE_VSOCK_PORT"] = str(state["Vsock"])
+    return state
+
+
+def scroll(bench, report, q, pid, log, duration):
+    # Follow upstream's drag pattern. Drop the first potentially partial stats interval.
+    old = log.stat().st_size
+    start = time.monotonic()
+    cpu = bench.cpu_seconds(pid)
+    q.touch(0.5, 0.75, True)
+    i = 0
+    try:
+        while time.monotonic() - start < duration:
+            phase = (i % 40) / 40
+            y = 0.75 - 0.5 * phase if (i // 40) % 2 == 0 else 0.25 + 0.5 * phase
+            q.touch(0.5, y)
+            time.sleep(0.012)
+            i += 1
+    finally:
+        q.touch(0.5, 0.5, False)
+    elapsed = time.monotonic() - start
+    with log.open("rb") as f:
+        end = log.stat().st_size
+        f.seek(old)
+        for raw in iter(f.readline, b""):
+            if report.STATS.search(raw.rstrip(b"\r\n")):
+                break
+        data = report.summarize(f, min(f.tell(), end), end)
+    if not data["guest"] or data["guest"]["samples"] < duration // 2:
+        raise RuntimeError("Missing frame samples. Use REIMS_VGPU_STATS=1 at launch.")
+    data.update(input_events=i, cores=round((bench.cpu_seconds(pid)-cpu)/elapsed, 3))
+    return data
+
+
+def run(bench, report, q, pid, tmp, options):
+    rpc = bench.vphoned.rpc
+    rpc("screen.unlock")
+    log = options.vm / "qemu.err.log"
+    launch = []
+    for bundle in BUNDLES[:options.apps]:
+        bench.home()
+        rpc("apps.terminate", {"bundle_id": bundle})
+        time.sleep(2)
+        result = bench.launch(q, tmp, bundle, pid=pid)
+        launch.append(dict(app=bundle, **result))
+        print(bundle, result, flush=True)
+    bench.home()
+    rpc("apps.launch", {"bundle_id": BUNDLES[0]})
+    time.sleep(7)
+    before = bench.screen_sample(q, tmp)
+    frame = scroll(bench, report, q, pid, log, options.seconds)
+    after = bench.screen_sample(q, tmp)
+    frame["changed_fraction"] = round(bench.changed_fraction(before, after), 4)
+    print("Scroll", frame["guest"], "host window", frame["window"], flush=True)
+    return dict(launch=launch, scroll=frame)
+
+
+def summary(rows):
+    def med(vals):
+        return round(statistics.median(vals), 3) if vals else None
+    res = {}
+    for mode in sorted({r["mode"] for r in rows}):
+        group = [r for r in rows if r["mode"] == mode]
+        launch = [v for r in group for v in r["launch"]]
+        metrics = {"rounds": len(group), "launches": len(launch)}
+        for k in ("appeared", "settled", "cpu_s"):
+            values = [v[k] for v in launch if v[k] >= 0]
+            metrics[k] = med(values)
+            metrics[k+"_missing"] = len(launch) - len(values)
+        for side in ("guest", "window"):
+            for name in ("mean_fps", "p95_interval_max_gap_ms", "lowest_fps"):
+                metrics[side+"_"+name] = med([r["scroll"][side][name] for r in group
+                                             if r["scroll"][side] and r["scroll"][side][name] is not None])
+        res[mode] = metrics
+    return res
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--checkout", required=True, type=Path)
+    p.add_argument("--vm", required=True, type=Path)
+    p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--settle", type=int, default=180)
+    p.add_argument("--order", default="000", help="0 original scheduling, 1 larger L3 group")
+    p.add_argument("--apps", type=int, choices=range(4), default=3)
+    p.add_argument("--seconds", type=int, default=12)
+    opts = p.parse_args()
+    if (not opts.order or set(opts.order) - set("01") or opts.seconds < 6 or opts.settle < 0
+            or opts.out.suffix.lower() != ".json" or opts.out.exists()):
+        p.error("Check --order, --seconds (6+), --settle and choose a new output JSON.")
+    state = session(opts.vm)
+    for file, digest in PINS.items():
+        module(Path(file).stem, opts.checkout / file, digest)
+    report = module("report", HERE.parent / "graphics" / "report.py")
+    bench = sys.modules["bench"]
+    socket.setdefaulttimeout(60)
+    q = bench.Qmp(int(state["Qmp"]))
+    reply = q.cmd("query-status")
+    if not reply.get("return", {}).get("running"):
+        raise RuntimeError("The guest is not running.")
+    ready = bench.vphoned.rpc("setup.status")
+    if not ready.get("data_migration_done") or (ready.get("pending") and not ready.get("setup_done")):
+        raise RuntimeError("Device setup has not finished.")
+    pid = int(state["Pid"])
+    rows = []
+    print("Settling", opts.settle, "s", flush=True)
+    time.sleep(opts.settle)
+    with tempfile.TemporaryDirectory(dir=opts.out.parent) as folder:
+        tmp = (Path(folder).resolve() / "sample.ppm").as_posix()
+        for arm in opts.order:
+            print("Scheduling arm", arm, flush=True)
+            with affinity(pid, arm == "1"):
+                time.sleep(3)
+                result = run(bench, report, q, pid, tmp, opts)
+            rows.append(dict(mode="large_l3" if arm == "1" else "original", **result))
+            data = dict(order=opts.order, seconds=opts.seconds, settle=opts.settle,
+                        rows=rows, summary=summary(rows))
+            opts.out.write_text(json.dumps(data, indent=2)+"\n", encoding="utf-8")
+    print(json.dumps(data["summary"], indent=2))
+
+
+if __name__ == "__main__":
+    main()

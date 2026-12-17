@@ -1,0 +1,216 @@
+--- a/target/arm/tcg/translate.h
++++ b/target/arm/tcg/translate.h
+@@ -20,6 +20,12 @@
+     TCGLabel *label;
+     target_ulong pc_save;
+ } DisasLabel;
++
++/* Global register/constant operands, never local TCG temporaries. */
++typedef struct VphoneSideCompare {
++    TCGv_i64 lhs, rhs; /* NULL lhs: absent. NULL rhs: logical result in lhs. */
++    bool sf;
++} VphoneSideCompare;
+ 
+ typedef struct DisasContext {
+     DisasContextBase base;
+@@ -32,10 +38,13 @@
+     TCGv_i64 vphone_cc_a, vphone_cc_b;
+     target_ulong vphone_scan_end;
+     CPUARMState *vphone_env;
++    VphoneSideCompare lite_cmp;
++    int lite_cmp_insn;
+     struct {
+         DisasLabel l;
+         target_ulong pc_curr;
+         int64_t diff;
++        VphoneSideCompare lite_cmp;
+     } vphone_side[TB_JMP_SIDE_SLOTS];
+     const ARMISARegisters *isar;
+ 
+--- a/target/arm/tcg/translate-a64.c
++++ b/target/arm/tcg/translate-a64.c
+@@ -31,6 +31,7 @@
+ 
+ static TCGv_i64 cpu_X[32];
+ static TCGv_i64 cpu_pc;
++static bool lite_split_enabled;
+ 
+ /* Load/store exclusive handling */
+ static TCGv_i64 cpu_exclusive_high;
+@@ -81,7 +82,10 @@
+ /* initialize TCG globals.  */
+ void a64_translate_init(void)
+ {
++    const char *split = getenv("VPHONE_LITE_SPLIT_CC");
+     int i;
++
++    lite_split_enabled = split && !strcmp(split, "1");
+ 
+     cpu_pc = tcg_global_mem_new_i64(tcg_env,
+                                     offsetof(CPUARMState, pc),
+@@ -576,7 +580,7 @@
+ }
+ 
+ /* @cc as a comparison of the last compare's operands, if it can be one. */
+-static bool vphone_cc_cond(DisasContext *s, int cc, TCGCond *cond)
++static bool vphone_cc_cond(int kind, int cc, TCGCond *cond)
+ {
+     static const TCGCond sub[16] = {
+         [0] = TCG_COND_EQ, [1] = TCG_COND_NE, [2] = TCG_COND_GEU, [3] = TCG_COND_LTU,
+@@ -589,10 +593,10 @@
+     };
+ 
+     QEMU_BUILD_BUG_ON(TCG_COND_NEVER != 0);
+-    if (s->vphone_cc == VPHONE_CC_NONE) {
+-        return false;
+-    }
+-    *cond = (s->vphone_cc == VPHONE_CC_SUB ? sub : logic)[cc & 15];
++    if (kind == VPHONE_CC_NONE) {
++        return false;
++    }
++    *cond = (kind == VPHONE_CC_SUB ? sub : logic)[cc & 15];
+     return *cond != TCG_COND_NEVER;
+ }
+ 
+@@ -612,7 +616,7 @@
+         dead = vphone_nzcv_dead(s, s->pc_curr + 4, &budget) &&
+                vphone_nzcv_dead(s, s->pc_curr + diff, &budget);
+     }
+-    if (vphone_cc_cond(s, cc, &cond)) {
++    if (vphone_cc_cond(s->vphone_cc, cc, &cond)) {
+         if (dead) {
+             vphone_nzcv_discard();
+         }
+@@ -648,7 +652,7 @@
+     DisasCompare64 c;
+     TCGCond cond;
+ 
+-    if (vphone_flags(s) && vphone_cc_cond(s, cc, &cond)) {
++    if (vphone_flags(s) && vphone_cc_cond(s->vphone_cc, cc, &cond)) {
+         if (s->vphone_cc_sf) {
+             *a = s->vphone_cc_a;
+             *b = s->vphone_cc_b;
+@@ -2456,6 +2460,59 @@
+     return diff > 4 && s->vphone_nside < vphone_long_tb(s);
+ }
+ 
++/*
++ * Keep the original flags accurate, including when an instruction following
++ * B.cond faults. For adjacent CMP or ANDS + a forward side exit, compare
++ * unchanged GPRs directly and re-create NZCV immediately on *both* edges.
++ * TCG liveness can then drop the fall-through NZCV writes when another
++ * instruction overwrites them before any read, helper, fault or TB exit.
++ * Unlike VPHONE_FLAGS, this needs no lookahead or assumptions about later
++ * instructions. Only accept global GPRs and constants as inputs: they survive
++ * the branch without spills and reflect the same state on either edge.
++ */
++static void lite_note_cmp(DisasContext *s, bool sf, TCGv_i64 lhs, TCGv_i64 rhs)
++{
++    if (lite_split_enabled && !vphone_flags(s)) {
++        s->lite_cmp = (VphoneSideCompare){ .lhs = lhs, .rhs = rhs, .sf = sf };
++        s->lite_cmp_insn = s->base.num_insns;
++    }
++}
++
++static void lite_restore_cc(VphoneSideCompare cmp)
++{
++    if (cmp.rhs) {
++        gen_sub_CC(cmp.sf, tcg_temp_new_i64(), cmp.lhs, cmp.rhs);
++    } else {
++        gen_logic_CC(cmp.sf, cmp.lhs);
++    }
++}
++
++static bool lite_split_cc(DisasContext *s, int cc, TCGLabel *label)
++{
++    VphoneSideCompare cmp = s->lite_cmp;
++    TCGCond cond;
++    TCGv_i64 rhs;
++
++    if (!cmp.lhs || s->lite_cmp_insn + 1 != s->base.num_insns ||
++        !vphone_cc_cond(cmp.rhs ? VPHONE_CC_SUB : VPHONE_CC_LOGIC, cc, &cond)) {
++        return false;
++    }
++
++    rhs = cmp.rhs ? cmp.rhs : tcg_constant_i64(0);
++    s->vphone_side[s->vphone_nside].lite_cmp = cmp;
++    vphone_nzcv_discard();
++    if (cmp.sf) {
++        tcg_gen_brcond_i64(cond, cmp.lhs, rhs, label);
++    } else {
++        TCGv_i32 a = tcg_temp_new_i32(), b = tcg_temp_new_i32();
++        tcg_gen_extrl_i64_i32(a, cmp.lhs);
++        tcg_gen_extrl_i64_i32(b, rhs);
++        tcg_gen_brcond_i32(cond, a, b, label);
++    }
++    lite_restore_cc(cmp);
++    return true;
++}
++
+ /* The branch to @l has been emitted: keep its exit for the end of the TB. */
+ static void vphone_side_exit(DisasContext *s, DisasLabel l, int64_t diff)
+ {
+@@ -2471,6 +2528,9 @@
+     for (int i = 0; i < s->vphone_nside; i++) {
+         set_disas_label(s, s->vphone_side[i].l);
+         s->pc_curr = s->vphone_side[i].pc_curr;
++        if (s->vphone_side[i].lite_cmp.lhs) {
++            lite_restore_cc(s->vphone_side[i].lite_cmp);
++        }
+         gen_goto_tb(s, 2 + i, s->vphone_side[i].diff);
+     }
+ }
+@@ -2569,8 +2629,11 @@
+     if (a->cond < 0x0e) {
+         /* genuinely conditional branches */
+         DisasLabel match = gen_disas_label(s);
+-        vphone_gen_test_cc(s, a->cond, match.label, a->imm);
+-        if (vphone_side_exit_ok(s, a->imm)) {
++        bool side = vphone_side_exit_ok(s, a->imm);
++        if (!side || !lite_split_cc(s, a->cond, match.label)) {
++            vphone_gen_test_cc(s, a->cond, match.label, a->imm);
++        }
++        if (side) {
+             vphone_side_exit(s, match, a->imm);
+             return true;
+         }
+@@ -5694,6 +5757,9 @@
+ 
+     if (fn == gen_sub64_CC || fn == gen_sub32_CC) {
+         vphone_cc_set(s, VPHONE_CC_SUB, a->sf, tcg_rn, tcg_imm);
++        if (a->rd == 31) { /* CMP immediate, Rn == 31 means SP. */
++            lite_note_cmp(s, a->sf, tcg_rn, tcg_imm);
++        }
+     }
+     fn(tcg_rd, tcg_rn, tcg_imm);
+     if (!a->sf) {
+@@ -5870,6 +5936,9 @@
+     if (set_cc) {
+         vphone_cc_set(s, VPHONE_CC_LOGIC, a->sf, tcg_rd, tcg_constant_i64(0));
+         gen_logic_CC(a->sf, tcg_rd);
++        if (a->rd != 31) { /* ANDS/BICS result remains in a real GPR. */
++            lite_note_cmp(s, a->sf, tcg_rd, NULL);
++        }
+     }
+     if (!a->sf) {
+         tcg_gen_ext32u_i64(tcg_rd, tcg_rd);
+@@ -10826,6 +10895,9 @@
+     if (setflags) {
+         vphone_cc_set(s, VPHONE_CC_LOGIC, a->sf, tcg_rd, tcg_constant_i64(0));
+         gen_logic_CC(a->sf, tcg_rd);
++        if (a->rd != 31) { /* ANDS/BICS result remains in a real GPR. */
++            lite_note_cmp(s, a->sf, tcg_rd, NULL);
++        }
+     }
+     return true;
+ }
+@@ -10934,6 +11006,9 @@
+     } else {
+         if (sub_op) {
+             vphone_cc_set(s, VPHONE_CC_SUB, a->sf, tcg_rn, tcg_rm);
++            if (a->rd == 31 && !a->sa && a->rn != 31 && a->rm != 31) {
++                lite_note_cmp(s, a->sf, cpu_X[a->rn], cpu_X[a->rm]);
++            }
+             gen_sub_CC(a->sf, tcg_rd, tcg_rn, tcg_rm);
+         } else {
+             gen_add_CC(a->sf, tcg_rd, tcg_rn, tcg_rm);

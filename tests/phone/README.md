@@ -1,0 +1,20 @@
+# Measure a real phone on Windows x64
+
+Use a **dedicated, backed-up test phone**. This developer test sends guest input and terminates and opens Settings, Calendar and Notes. Finish setup first, save any work and leave the phone alone until the comparison finishes. The launcher ZIP does not run the test automatically.
+
+1. Use a clean [vphone-windows v0.5.43 checkout](https://github.com/atomsprout/vphone-windows/tree/v0.5.43) for the measurement helpers. The script verifies the two Python files against that version.
+2. Start the test phone with **Show frame rates in this launcher**, or set `REIMS_VGPU_STATS=1` in the process that starts it. Keep the phone window visible and its size constant. Keep other programs, driver settings, power mode and temperature comparable. Wait for first-boot setup to finish.
+3. Run the commands below in PowerShell from the Lite repository root. Use your own checkout and test phone paths. Use a new JSON path per run. Allow several minutes.
+
+```powershell
+python -B tests/phone/test_measure.py -v
+python -B tests/phone/measure.py --checkout .build/vphone-windows --vm 'F:\TestPhone' --out .build/reference.json --order 000 --settle 180
+```
+
+The script checks the registered Windows process, start time, folder and ports. It uses the local upstream client to sample when each app appears and settles. It drags in Settings for 12 seconds, skipping the first frame report to avoid a partial interval. It saves timings and aggregate counters, without phone paths, IDs or raw logs. Screens sampled for app timing live only in a temporary folder during the test. Treat outputs as private until reviewed. A static screen or missing frames calls for inspection before using the result.
+
+For an exploratory scheduling comparison on a processor with two unequal L3 groups, run `python -B tests/phone/topology.py` and use `--order 01101001` in the measurement command. A zero preserves the original scheduling. A one temporarily restricts this emulator to the larger cache group, if it has at least eight fast physical cores and is within its allowed mask. Normal exits and exceptions restore the mask. Forced termination may leave that one process restricted until the phone shuts down. Never apply a topology result to an untested processor family.
+
+For a rendering or translator comparison use the same all-zero order across fresh boots, vary one launch setting at a time and alternate which build goes first. Keep cold and warmed runs separate. Count failed launches. The 95th percentile of the **largest gap in each reporting interval** is a stutter indicator, not a per-frame percentile. Guest and window FPS can differ. See [the frame log parser](../graphics/README.md).
+
+Optional `REIMS_VGPU_WORK_COUNTS=1` can quantify work such as shader-cache reads. Collect those diagnostics separately. Enabling counters can change timing.

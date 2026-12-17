@@ -8,6 +8,28 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace Lite {
+    internal sealed class LaunchSettings {
+        internal readonly bool Safe, Reuse, Stats, Branches, Metadata;
+        internal bool Native {get {return Branches || Metadata;}}
+        internal LaunchSettings(int graphics, bool stats, bool branches=false, bool nativeBuild=false) {
+            Safe=graphics==2;
+            Reuse=graphics==1;
+            Stats=stats;
+            Branches=nativeBuild && branches && !Safe;
+            Metadata=nativeBuild && Reuse;
+        }
+        internal void Apply(ProcessStartInfo info) {
+            // Only set variables on this launch. Honor explicit driver and debug settings.
+            var env=info.EnvironmentVariables;
+            if(Reuse && string.IsNullOrEmpty(env["M2V_KEPT_PIPELINES"])) env["M2V_KEPT_PIPELINES"]="512";
+            if(Stats) env["REIMS_VGPU_STATS"]="1";
+            // The optional upstream flag-elision path loses NZCV on a reproduced fault.
+            // Keep architecturally visible condition flags precise in every Lite session.
+            env.Remove("VPHONE_FLAGS");
+            if(Branches) env["VPHONE_LITE_SPLIT_CC"]="1";
+            if(Metadata) env["VPHONE_CREATION_CACHE"]="1024";
+        }
+    }
     internal sealed class Runtime {
         internal const string Version = "0.5.43";
         internal const string Source = "https://github.com/atomsprout/vphone-windows/releases/download/v0.5.43/vphone-windows-0.5.43-setup.exe";
@@ -16,6 +38,23 @@ namespace Lite {
         internal readonly string Root, Home, App;
         internal string Log { get { return Path.Combine(Root,"make.log"); } }
         internal string Engine { get { return Path.Combine(App,"lite-engine.exe"); } }
+        static readonly string NativeHash=ExpectedNative();
+        static string ExpectedNative() {
+            using(var f=typeof(Runtime).Assembly.GetManifestResourceStream("LiteNative.sha256")) {
+                if(f==null)return null;
+                using(var reader=new StreamReader(f))return reader.ReadToEnd().Trim();
+            }
+        }
+        internal bool HasNative {get{return NativeHash!=null;}}
+        internal string NativePath() {
+            string dir=Path.Combine(App,"native");
+            string file=Path.Combine(dir,"qemu-system-aarch64.exe");
+            if(!HasNative || !File.Exists(file) || Directory.GetFileSystemEntries(dir).Length!=1 ||
+               (File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0 ||
+               (File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0 || Hash(file)!=NativeHash)
+                throw new InvalidDataException("The experimental emulator is missing or changed. Extract this build again or select standard graphics and turn off the ARM branch option.");
+            return file;
+        }
         internal bool Installed { get { return File.Exists(Path.Combine(Home,"vphone.ps1")); } }
         internal Runtime(string root, string app) {
             Root = root; App = app;
@@ -28,10 +67,11 @@ namespace Lite {
         }
         internal static string Join(params string[] args) { return string.Join(" ", Array.ConvertAll(args,Quote)); }
 
-        internal static int Run(string file, string args, string cwd, int cache, Action<string> line) {
+        internal static int Run(string file, string args, string cwd, int cache, Action<string> line, LaunchSettings session=null) {
             var info = new ProcessStartInfo(file,args) { UseShellExecute=false, CreateNoWindow=true, WorkingDirectory=cwd,
                 RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true };
             if(cache>0) info.EnvironmentVariables["VPHONE_TB_SIZE"]=cache.ToString();
+            if(session!=null) session.Apply(info);
             var errors = new StringBuilder();
             string lastOutput = null;
             using(var p = new Process { StartInfo=info }) {
@@ -127,10 +167,12 @@ namespace Lite {
         internal string StartArgs(string phone, bool safe) {
             return Script(Path.Combine(Home,"vphone.ps1"))+" -VM "+Quote(phone)+(safe?" -Safe":"");
         }
-        internal void StartPhone(string phone,int cache,bool safe) {
+        internal void StartPhone(string phone,int cache,LaunchSettings session) {
             var error=Checks.CheckPhone(phone);
             if(!String.IsNullOrEmpty(error)) throw new IOException(error);
-            Run(PowerShell,StartArgs(phone,safe),Home,cache,delegate{});
+            string args=StartArgs(phone,session.Safe);
+            if(session.Native) args+=" -Qemu "+Quote(NativePath());
+            Run(PowerShell,args,Home,cache,delegate{},session);
         }
         internal void CreatePhone(string target,string id,string build,Action<string> line) {
             var script=Path.Combine(App,@"maker\New-Phone.ps1");

@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Run in MSYS2 CLANG64 on Windows x64. Never touches the launcher's runtime.
+set -euo pipefail
+lite=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+work=${1:-"$lite/.build/pair"}
+jobs=${JOBS:-8}
+[[ ${MSYSTEM:-} == CLANG64 ]] || { echo 'Run in MSYS2 CLANG64.' >&2; exit 1; }
+[[ $jobs =~ ^[1-9][0-9]?$ ]] || { echo 'Invalid JOBS value' >&2; exit 1; }
+[[ ! -e "$work" && "$work" != *" "* ]] || { echo 'Choose a new folder without spaces.' >&2; exit 1; }
+for item in libpng sdl2 SDL2_image; do
+    pkg-config --exists "$item" || { echo "Missing $item" >&2; exit 1; }
+done
+mkdir -p "$work"/{reference,candidate}
+cd "$work"
+work=$(pwd -P)
+export CARGO_BUILD_JOBS="$jobs" RUSTUP_TOOLCHAIN=nightly-2026-11-03
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false
+git clone --branch v0.5.43 --depth 1 https://github.com/atomsprout/vphone-windows.git source
+[[ "$(git -C source rev-parse HEAD)" == e8cbb15131248cf66d37ee4b2af02e9cf3a8215d ]]
+git -C source submodule update --init --depth 1
+cpu="$work/out/sources/qemu-vphone"
+gpu="$work/source/external/metal2vulkan"
+[[ "$(git -C source/external/qemu-vphone rev-parse HEAD)" == 43f3f0a90adfe98c60248b378664a4117ceb8d24 ]]
+[[ "$(git -C "$gpu" rev-parse HEAD)" == f00c4616077595a321f7b478296a96020a7a5ee9 ]]
+[[ "$(git -C source/external/reims-vgpu rev-parse HEAD)" == 7364ce66cae9936b04e673a6d797277426669a59 ]]
+
+# The developer install tree needs Windows symlink privileges. It is unused by
+# both standalone tests and by the official launcher with its own share folder.
+python - "$jobs" <<'PY'
+from pathlib import Path
+import sys
+p = Path("source/build/build.sh")
+s = p.read_text()
+needle = '"$qemu_src/configure"'
+omit = """sed -i '/^meson.add_postconf_script.*symlink-install-tree.py/d' "$qemu_src/meson.build" """
+assert s.count(needle) == 1 and s.count("ninja qemu-system-aarch64.exe") == 1
+s = s.replace(needle, omit.rstrip()+"\n"+needle)
+s = s.replace("-Dpvg=enabled", "-Dpvg=enabled -Dpng=enabled")
+s = s.replace("ninja qemu-system-aarch64.exe", f"ninja -j {sys.argv[1]} qemu-system-aarch64.exe")
+p.with_name("pair.sh").write_bytes(s.encode())
+PY
+
+build_one() {
+    bash source/build/pair.sh --out "$work/out"
+    cp out/qemu-release/qemu-system-aarch64.exe "$1/"
+    "$1/qemu-system-aarch64.exe" --version
+}
+build_one reference
+git -C "$cpu" apply "$lite/native/precise-flags.patch" "$lite/native/tlb-index.patch"
+git -C "$gpu" apply "$lite/native/creation-cache.patch"
+build_one candidate
+python -B "$lite/tests/tcg/bench.py" reference/qemu-system-aarch64.exe \
+    --candidate-exe candidate/qemu-system-aarch64.exe --profile combined --rounds 2 --samples 2
+sha256sum reference/*.exe candidate/*.exe

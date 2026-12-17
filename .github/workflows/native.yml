@@ -1,0 +1,47 @@
+name: Native emulator checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'native/*.patch'
+      - 'native/*.sh'
+      - '.github/workflows/native.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare upstream Rust target
+        run: rustup toolchain install nightly-2026-11-03 --profile minimal --target x86_64-pc-windows-gnullvm --no-self-update
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            git make diffutils tar sed xz
+            mingw-w64-clang-x86_64-toolchain
+            mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-meson
+            mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-pkgconf
+            mingw-w64-clang-x86_64-python mingw-w64-clang-x86_64-glib2
+            mingw-w64-clang-x86_64-pixman mingw-w64-clang-x86_64-libslirp
+            mingw-w64-clang-x86_64-zstd mingw-w64-clang-x86_64-nettle
+            mingw-w64-clang-x86_64-gnutls mingw-w64-clang-x86_64-sdl2-compat
+            mingw-w64-clang-x86_64-sdl2-image mingw-w64-clang-x86_64-libpng
+            mingw-w64-clang-x86_64-libjpeg-turbo
+      - name: Build both variants and run the same ARM64 programs
+        shell: msys2 {0}
+        env:
+          JOBS: 3
+        run: |
+          set -euo pipefail
+          bash native/build-pair.sh .build/pair
+          llvm-objcopy --strip-debug .build/pair/candidate/qemu-system-aarch64.exe .build/qemu-system-aarch64.exe
+      - name: Validate the optional launcher package
+        shell: powershell
+        run: .\build.ps1 -Test -NativeEngine .build\qemu-system-aarch64.exe

@@ -75,7 +75,7 @@
    </StackPanel>
    <StackPanel Margin="30,0,20,28" VerticalAlignment="Bottom">
     <TextBlock x:Name="RuntimeTag" Foreground="#D2F7E7" FontWeight="SemiBold" FontSize="14"/>
-    <TextBlock Foreground="#A1C7BC" Margin="0,5,0,0" Text="Windows x64    /    Preview 0.1"/>
+    <TextBlock Foreground="#A1C7BC" Margin="0,5,0,0" Text="Windows x64    /    Preview 0.2"/>
    </StackPanel>
   </Grid>
   <Grid Grid.Column="1" Margin="34,20,28,20">

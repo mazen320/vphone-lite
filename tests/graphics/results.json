@@ -1,0 +1,324 @@
+{
+  "gpu": "GeForce RTX 3080",
+  "driver": "32.0.16.2124",
+  "cpu": "Ryzen 9 9950X3D",
+  "system": "Windows 11 x64",
+  "rust": "1.98.1",
+  "llvm": "23.1.8",
+  "metal2vulkan": "f00c4616077595a321f7b478296a96020a7a5ee9",
+  "runs": [
+    {
+      "experiment": "pipeline_retention",
+      "completed_utc": "2026-12-17T10:03:40Z",
+      "pairs_per_size": 4,
+      "readbacks_matched": true,
+      "passes_including_warmup": 96,
+      "measurements": [
+        {
+          "states": 128,
+          "caps": {
+            "256": {
+              "median_revisit_ms": 8.0085,
+              "per_process_revisit_ms": [
+                8.607,
+                8.038,
+                7.138,
+                7.979
+              ],
+              "median_made": 0.0,
+              "median_reused": 128.0
+            },
+            "512": {
+              "median_revisit_ms": 8.3885,
+              "per_process_revisit_ms": [
+                7.466,
+                8.65,
+                9.422,
+                8.127
+              ],
+              "median_made": 0.0,
+              "median_reused": 128.0
+            }
+          },
+          "time_change_pct": 4.7,
+          "readbacks_match": true
+        },
+        {
+          "states": 384,
+          "caps": {
+            "256": {
+              "median_revisit_ms": 153.791,
+              "per_process_revisit_ms": [
+                147.701,
+                171.135,
+                155.297,
+                152.285
+              ],
+              "median_made": 255.0,
+              "median_reused": 129.0
+            },
+            "512": {
+              "median_revisit_ms": 115.966,
+              "per_process_revisit_ms": [
+                120.475,
+                111.457,
+                107.757,
+                123.088
+              ],
+              "median_made": 0.0,
+              "median_reused": 384.0
+            }
+          },
+          "time_change_pct": -24.6,
+          "readbacks_match": true
+        },
+        {
+          "states": 640,
+          "caps": {
+            "256": {
+              "median_revisit_ms": 360.1095,
+              "per_process_revisit_ms": [
+                392.839,
+                331.059,
+                361.206,
+                359.013
+              ],
+              "median_made": 574.0,
+              "median_reused": 66.0
+            },
+            "512": {
+              "median_revisit_ms": 321.202,
+              "per_process_revisit_ms": [
+                372.715,
+                333.704,
+                269.205,
+                308.7
+              ],
+              "median_made": 327.0,
+              "median_reused": 313.0
+            }
+          },
+          "time_change_pct": -10.8,
+          "readbacks_match": true
+        }
+      ]
+    },
+    {
+      "experiment": "metadata_pilot",
+      "completed_utc": "2026-12-17T10:16:20Z",
+      "pairs_per_size": 4,
+      "readbacks_matched": true,
+      "passes_including_warmup": 128,
+      "measurements": [
+        {
+          "cap": 512,
+          "states": 384,
+          "base_ms": 176.1365,
+          "candidate_ms": 40.54,
+          "diff_pct": -76.98,
+          "medians": [
+            [
+              175.562,
+              157.358,
+              184.486,
+              176.711
+            ],
+            [
+              38.151,
+              40.12,
+              42.161,
+              40.96
+            ]
+          ],
+          "cache_reads_ms": [
+            90.1645,
+            0.0
+          ]
+        },
+        {
+          "cap": 512,
+          "states": 640,
+          "base_ms": 467.658,
+          "candidate_ms": 169.1325,
+          "diff_pct": -63.83,
+          "medians": [
+            [
+              459.952,
+              443.645,
+              475.364,
+              841.445
+            ],
+            [
+              177.544,
+              149.783,
+              160.721,
+              189.984
+            ]
+          ],
+          "cache_reads_ms": [
+            217.5613,
+            0.0
+          ]
+        },
+        {
+          "cap": 512,
+          "states": 128,
+          "base_ms": 16.524500000000003,
+          "candidate_ms": 38.165,
+          "diff_pct": 130.96,
+          "medians": [
+            [
+              19.728,
+              15.145,
+              16.661,
+              16.388
+            ],
+            [
+              43.928,
+              65.426,
+              32.402,
+              12.551
+            ]
+          ],
+          "cache_reads_ms": [
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "cap": 256,
+          "states": 384,
+          "base_ms": 249.18099999999998,
+          "candidate_ms": 106.4985,
+          "diff_pct": -57.26,
+          "medians": [
+            [
+              280.174,
+              234.599,
+              225.989,
+              263.763
+            ],
+            [
+              118.794,
+              107.873,
+              91.906,
+              105.124
+            ]
+          ],
+          "cache_reads_ms": [
+            103.68835,
+            0.0
+          ]
+        }
+      ]
+    },
+    {
+      "experiment": "metadata_rerun",
+      "completed_utc": "2026-12-17T10:17:36Z",
+      "pairs_per_size": 4,
+      "readbacks_matched": true,
+      "passes_including_warmup": 96,
+      "measurements": [
+        {
+          "comparison": "metadata",
+          "fixed_retained": 512,
+          "states": 128,
+          "caps": {
+            "256": {
+              "median_revisit_ms": 10.36,
+              "per_process_revisit_ms": [
+                10.096,
+                10.043,
+                10.935,
+                10.624
+              ],
+              "median_made": 0.0,
+              "median_reused": 128.0,
+              "median_shader_read_ms": 0.0
+            },
+            "1024": {
+              "median_revisit_ms": 10.6855,
+              "per_process_revisit_ms": [
+                10.586,
+                10.568,
+                10.785,
+                10.996
+              ],
+              "median_made": 0.0,
+              "median_reused": 128.0,
+              "median_shader_read_ms": 0.0
+            }
+          },
+          "time_change_pct": 3.1,
+          "readbacks_match": true
+        },
+        {
+          "comparison": "metadata",
+          "fixed_retained": 512,
+          "states": 384,
+          "caps": {
+            "256": {
+              "median_revisit_ms": 154.5145,
+              "per_process_revisit_ms": [
+                155.676,
+                153.353,
+                140.823,
+                156.896
+              ],
+              "median_made": 0.0,
+              "median_reused": 384.0,
+              "median_shader_read_ms": 83.2373
+            },
+            "1024": {
+              "median_revisit_ms": 32.7,
+              "per_process_revisit_ms": [
+                32.201,
+                33.439,
+                28.255,
+                33.199
+              ],
+              "median_made": 0.0,
+              "median_reused": 384.0,
+              "median_shader_read_ms": 0.0
+            }
+          },
+          "time_change_pct": -78.8,
+          "readbacks_match": true
+        },
+        {
+          "comparison": "metadata",
+          "fixed_retained": 512,
+          "states": 640,
+          "caps": {
+            "256": {
+              "median_revisit_ms": 404.783,
+              "per_process_revisit_ms": [
+                412.242,
+                375.961,
+                397.324,
+                444.126
+              ],
+              "median_made": 327.0,
+              "median_reused": 313.0,
+              "median_shader_read_ms": 193.44215
+            },
+            "1024": {
+              "median_revisit_ms": 136.4325,
+              "per_process_revisit_ms": [
+                136.899,
+                134.972,
+                142.868,
+                135.966
+              ],
+              "median_made": 327.0,
+              "median_reused": 313.0,
+              "median_shader_read_ms": 0.0
+            }
+          },
+          "time_change_pct": -66.3,
+          "readbacks_match": true
+        }
+      ]
+    }
+  ]
+}

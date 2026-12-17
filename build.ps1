@@ -1,6 +1,6 @@
 # Windows PowerShell 5.1 and the .NET Framework compiler shipped with Windows.
 [CmdletBinding()]
-param([switch]$Test, [switch]$Preview, [string]$Installer, [switch]$SkipRust)
+param([switch]$Test, [switch]$Preview, [string]$Installer, [switch]$SkipRust, [string]$NativeEngine)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
@@ -18,6 +18,20 @@ Assert-Success 'Icon compilation'
 & .\.build\Icon.exe
 Assert-Success 'Icon'
 $flags = @('/resource:ui\Shell.xaml,Shell.xaml','/win32manifest:ui\app.manifest','/win32icon:.build\Lite.ico')
+if ($NativeEngine) {
+    $exe = (Resolve-Path -LiteralPath $NativeEngine).Path
+    if ((Get-Item -LiteralPath $exe).Name -ne 'qemu-system-aarch64.exe') { throw 'Expected a trusted native QEMU build.' }
+    $content = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe))
+    foreach ($key in 'VPHONE_LITE_SPLIT_CC','VPHONE_LITE_TLB_INDEX','VPHONE_CREATION_CACHE') {
+        if (-not $content.Contains($key)) { throw "Native build is missing $key" }
+    }
+    $content = $null
+    New-Item -ItemType Directory -Path "$release\native" | Out-Null
+    Copy-Item -LiteralPath $exe -Destination "$release\native\qemu-system-aarch64.exe"
+    $nativeHash = (Get-FileHash -LiteralPath "$release\native\qemu-system-aarch64.exe").Hash.ToLowerInvariant()
+    $nativeHash | Set-Content -LiteralPath .build\native.sha256 -Encoding Ascii
+    $flags += '/resource:.build\native.sha256,LiteNative.sha256'
+}
 & $csc @refs @flags /target:winexe "/out:$release\VPhoneLite.exe" @src
 Assert-Success 'UI build'
 if (-not $SkipRust) {
@@ -61,10 +75,11 @@ if ($Test) {
     cargo test --locked --manifest-path engine/Cargo.toml
     Assert-Success 'Engine'
 }
-$zip=Join-Path $dist 'vphone-lite-windows-x64.zip'
+$name=if($NativeEngine){'vphone-lite-native-x64.zip'}else{'vphone-lite-windows-x64.zip'}
+$zip=Join-Path $dist $name
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.IO.Compression.ZipFile]::CreateFromDirectory($release,"$release.zip")
 Copy-Item -LiteralPath "$release.zip" -Destination $zip -Force
-(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() + '  vphone-lite-windows-x64.zip' | Set-Content -Encoding Ascii -LiteralPath "$zip.sha256"
+(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $name | Set-Content -Encoding Ascii -LiteralPath "$zip.sha256"
 Write-Host "Built $zip"
 Write-Host "Unpacked build $release"

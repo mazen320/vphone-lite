@@ -1,4 +1,4 @@
-vphone lite   /   Windows x64 preview 0.1
+vphone lite   /   Windows x64 preview 0.2
 
 Extract the whole ZIP. Open VPhoneLite.exe, then choose Check this PC.
 Keep the two EXE files and the maker folder together.

@@ -16,3 +16,11 @@
 /target/
 .vs/
 .vscode/
+__pycache__/
+*.ppm
+*.vhdx
+*.dmg
+*.img4
+*.ipsw.part
+*.qcow2
+*.guest

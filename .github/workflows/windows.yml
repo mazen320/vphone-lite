@@ -22,6 +22,11 @@ jobs:
       - name: Build, render and test
         shell: powershell
         run: .\build.ps1 -Test
+      - name: Check graphics telemetry and benchmark helpers
+        run: |
+          python -B tests/graphics/test_report.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tests/phone/test_measure.py -v
       - name: Check upstream runtime on a clean machine
         if: github.event_name != 'pull_request'
         shell: powershell
@@ -40,6 +45,9 @@ jobs:
           $machines = & .\.build\runtime\bin\qemu-system-aarch64.exe -machine help
           if ($LASTEXITCODE -or -not ($machines -match 'vresearch101')) { throw 'Missing virtual phone machine' }
           $machines | Select-String 'vresearch101'
+      - name: Execute ARM64 workloads and verify precise exceptions and memory results
+        if: github.event_name != 'pull_request'
+        run: python -B tests/tcg/bench.py .build/runtime/bin/qemu-system-aarch64.exe --profile short --rounds 2 --samples 2
       - name: Compare translator cache sizes without a guest
         if: github.event_name != 'pull_request'
         shell: pwsh

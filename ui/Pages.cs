@@ -137,21 +137,42 @@ namespace Lite {
         }
         internal void ShowReady(string path,PcInfo pc,long bytes) {
             Header("PHONE FOLDER","Ready to launch",path,Home);
-            Space(12);
-            KV("Disk on PC",bytes<0?"Size unavailable":String.Format("{0:0.0} GiB allocated",bytes/1073741824.0));
-            KV("Guest RAM","8 GiB");
+            Space(6);
+            KV("Phone","8 GiB RAM"+(bytes<0?"":String.Format("   ·   {0:0.0} GiB on disk",bytes/1073741824.0)));
             KV("Graphics",pc.Gpu);
             Add(T("Translation cache",13,Gray,true),16);
             var profile=Add(Select("Translation cache",new []{
                 "Automatic   ·   "+pc.CacheMiB/1024+" GiB for this session",
                 "Low memory   ·   2 GiB","Original   ·   Let vphone choose"},mode),6);
             profile.SelectionChanged+=(s,e)=>mode=profile.SelectedIndex;
-            Add(T("Smaller caches leave more room for Windows, but may cause pauses when switching apps.",13,Gray),7);
-            var check=Add(new CheckBox{Content="Use safe graphics for driver issues",IsChecked=safe,VerticalContentAlignment=VerticalAlignment.Center},16);
-            check.Click+=(s,e)=>safe=check.IsChecked==true;
+            CheckBox branch=null;
+            if(rt.HasNative){
+                branch=Add(new CheckBox{Content="Try experimental ARM branch optimization",IsChecked=branches,IsEnabled=graphics!=2},10);
+                branch.Click+=(s,e)=>branches=branch.IsChecked==true;
+            } else Add(T("A smaller cache saves memory and can slow app switching.",13,Gray),7);
+            Add(T("Graphics mode",13,Gray,true),14);
+            var renderer=Add(Select("Graphics mode",new []{
+                "Standard   ·   Device defaults",
+                "Extended cache   ·   Try for repeated stutters",
+                "Safe graphics   ·   Driver compatibility"},graphics),6);
+            string[] tips={
+                "Uses the renderer’s standard cache and driver checks.",
+                rt.HasNative?"Tries a larger pipeline and shader cache. Uses extra memory.":"Keeps up to 512 released pipelines for reuse. Uses more memory.",
+                "Uses memory copies and disables selected graphics features. This can reduce speed."};
+            var hint=Add(T(tips[graphics],13,Gray),6);
+            renderer.SelectionChanged+=(s,e)=>{
+                if(renderer.SelectedIndex<0)return;
+                graphics=renderer.SelectedIndex;
+                hint.Text=tips[graphics];
+                if(branch!=null) {
+                    branch.IsEnabled=graphics!=2;
+                    if(graphics==2)branch.IsChecked=branches=false;
+                }
+            };
+            var check=Add(new CheckBox{Content="Show frame rates in this launcher",IsChecked=statistics,VerticalContentAlignment=VerticalAlignment.Center},14);
+            check.Click+=(s,e)=>statistics=check.IsChecked==true;
             if(pc.CommitFreeMiB>=0 && pc.CommitFreeMiB<12288) Banner("Memory is tight. Close other applications before launching.",true);
-            if(!rt.Installed) Add(T("First launch downloads the official Windows runtime (78.4 MiB).",13,Gray),16);
-            Add(Btn(rt.Installed?"Launch phone":"Get runtime and launch",()=>Operate("launch",path,mode==2?0:mode==1?2048:pc.CacheMiB),true),18);
+            Add(Btn(rt.Installed?"Launch phone":"Download runtime (78.4 MiB) and launch",()=>Operate("launch",path,mode==2?0:mode==1?2048:pc.CacheMiB),true),16);
         }
     }
 }
