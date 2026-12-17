@@ -1,0 +1,112 @@
+{
+  "cpu": "cortex-a76",
+  "passes": 8192,
+  "inner": 128,
+  "base": {
+    "VPHONE_TARGET_PAGE_BITS": "14",
+    "VPHONE_TLB_RANGE_PAGES": "1",
+    "VPHONE_XPAGE_LINKS": "1",
+    "VPHONE_RET_PREFETCH": "0",
+    "QEMU_TLB_UNSYNCED": "2",
+    "VPHONE_LONG_TB": "3"
+  },
+  "cache_mib": 1,
+  "ibc": false,
+  "profiles": {
+    "upstream": {},
+    "direct": {
+      "VPHONE_LITE_FIXED_TLB": "1"
+    }
+  },
+  "binary_sha256": {
+    "upstream": "99b7e434a0c575222257ecb294d1f37f46a676eaa603e0d68a99f085b9fd08fa",
+    "direct": "99b7e434a0c575222257ecb294d1f37f46a676eaa603e0d68a99f085b9fd08fa"
+  },
+  "checks": {
+    "guards": 371561344,
+    "pointers": 2375704448,
+    "dispatch": 157523328,
+    "polymorphic": 1208664448,
+    "mixed": 2937671936
+  },
+  "memory_checks": 112,
+  "relink_checks": 192,
+  "relink_checksum": 144359068,
+  "indirect_checks": 288,
+  "indirect_checksum": 1273480959,
+  "flag_checks": 676,
+  "records": [
+    {
+      "profile": "upstream",
+      "round": 1,
+      "samples_ms": {
+        "guards": [
+          3.7068,
+          3.7772,
+          3.824096,
+          3.812704
+        ],
+        "pointers": [
+          38.017808,
+          6.006192,
+          6.076192,
+          6.078192
+        ],
+        "dispatch": [
+          10.115104,
+          26.432,
+          9.919008,
+          9.8892
+        ],
+        "polymorphic": [
+          29.974,
+          23.805504,
+          23.8012,
+          24.027792
+        ],
+        "mixed": [
+          12.6208,
+          12.829408,
+          12.494496,
+          12.432304
+        ]
+      }
+    },
+    {
+      "profile": "direct",
+      "round": 1,
+      "samples_ms": {
+        "guards": [
+          3.716192,
+          3.715296,
+          3.821088,
+          35.762208
+        ],
+        "pointers": [
+          5.7456,
+          5.745696,
+          5.952496,
+          5.726704
+        ],
+        "dispatch": [
+          32.336288,
+          22.7636,
+          9.5704,
+          9.530608
+        ],
+        "polymorphic": [
+          39.128496,
+          37.8036,
+          51.846592,
+          55.5508
+        ],
+        "mixed": [
+          34.020992,
+          30.8404,
+          12.139808,
+          12.161504
+        ]
+      }
+    }
+  ]
+}

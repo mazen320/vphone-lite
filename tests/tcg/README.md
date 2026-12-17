@@ -2,6 +2,10 @@
 
 [bench.py](bench.py) exercises the real AArch64 translator with a small, self-contained instruction stream. It needs Python 3.9+ and a trusted QEMU executable with its dependencies. The test uses a temporary guest RAM image, one vCPU, 64 MiB of RAM, a 64 MiB TCG cache, no guest disk or networking, and no Apple software. Each guest shuts down through PSCI. Each child has a 60-second timeout.
 
+## Direct memory lookups
+
+The [fixed-table comparison](FIXED.md) separates the size and layout of the translation lookaside buffer from the instructions used to access it. It includes the 29-check memory test, all timing samples and a reproduction command.
+
 ## Per-CPU indirect call cache
 
 The [prototype](../../native/dispatch-cache.patch) adds a second lookup for indirect calls with changing destinations. We ran the same native binary with this feature disabled and enabled, with all other experimental switches off. In the result files `upstream` labels the **switch-off control in this binary**. The table shows percentage change in elapsed time, with negative values faster. Each cell also gives the number of faster pairs out of ten.
