@@ -21,6 +21,7 @@ PROFILES = {"upstream": {}, "short": {"VPHONE_LONG_TB": "0"},
             "index": {"VPHONE_LITE_TLB_INDEX": "1"},
             "embedded": {"VPHONE_LITE_FIXED_TLB": "table"},
             "direct": {"VPHONE_LITE_FIXED_TLB": "1"},
+            "lazy-code": {"VPHONE_LITE_LAZY_CODE": "1"},
             "local-dispatch": {"VPHONE_LITE_DISPATCH": "1"},
             "combined": {"VPHONE_LITE_SPLIT_CC": "1", "VPHONE_LITE_TLB_INDEX": "1"},
             "flags": {"VPHONE_FLAGS": "1"}, "no-ibc": {"VPHONE_IBC": "0"}}
@@ -459,13 +460,13 @@ def guest(nodes, passes, samples, stress=False):
     return image, memory, relink, indirect, flags
 
 
-def measure(exe, path, profile, checks, samples, expected, cache, diagnostics):
+def measure(exe, path, profile, checks, samples, expected, cache, diagnostics, cpus=1):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("VPHONE_", "QEMU_"))}
     env.update(BASE)
     env.update(PROFILES[profile])
     # Keep guest memory small. Disable disks, networking, UI and monitor.
     args = [str(exe), "-M", "virt", "-accel", f"tcg,tb-size={cache},thread=multi",
-            "-cpu", CPU, "-m", "64M", "-smp", "1", "-nodefaults",
+            "-cpu", CPU, "-m", "64M", "-smp", str(cpus), "-nodefaults",
             "-display", "none", "-monitor", "none", "-nic", "none", "-serial", "stdio",
             "-device", f"loader,file=bench.guest,addr={START:#x},cpu-num=0,force-raw=on"]
     if diagnostics:
@@ -535,12 +536,15 @@ def main():
     image, memory, relink, indirect, flags = guest(nodes, opts.passes, opts.samples, opts.cache == 1)
     expected = memory + relink + indirect + flags
     profile = opts.profile or ("upstream" if opts.candidate_exe else "short")
+    cpus = 4 if profile == "lazy-code" else 1
+    if profile == "lazy-code" and opts.cache == 1:
+        parser.error("The lazy allocator needs more regions than vCPUs. Use --cache 64 or 3072.")
     candidate = "candidate" if opts.candidate_exe else profile
     arms = {"upstream": (exe, "upstream"),
             candidate: (opts.candidate_exe.resolve(strict=True) if opts.candidate_exe else exe, profile)}
     # QEMU silently ignores unknown environment settings. Catch an accidental
     # comparison against an unpatched binary before accepting timing numbers.
-    if profile in ("index", "split", "combined", "local-dispatch", "embedded", "direct"):
+    if profile in ("index", "split", "combined", "local-dispatch", "embedded", "direct", "lazy-code"):
         with arms[candidate][0].open("rb") as source, mmap.mmap(
                 source.fileno(), 0, access=mmap.ACCESS_READ) as binary:
             for key in PROFILES[profile]:
@@ -552,7 +556,7 @@ def main():
         for i in range(opts.rounds):
             for name in (arms if i % 2 == 0 else reversed(arms)):
                 build, settings = arms[name]
-                result = measure(build, tmp, settings, checks, opts.samples, expected, opts.cache, opts.ibc)
+                result = measure(build, tmp, settings, checks, opts.samples, expected, opts.cache, opts.ibc, cpus)
                 records.append(dict(profile=name, round=i + 1, **result))
     print(f"ARM64 TCG only | {CPU} | {opts.passes * INNER} iterations per sample | "
           f"{opts.rounds} runs x {opts.samples} warm samples")
@@ -579,6 +583,8 @@ def main():
                       checks=checks, memory_checks=len(memory), relink_checks=len(relink),
                       relink_checksum=relink[-1][1], indirect_checks=len(indirect),
                       indirect_checksum=indirect[-1][1], flag_checks=len(flags), records=records)
+        if cpus > 1:
+            report["cpus"] = cpus
         opts.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 

@@ -12,34 +12,54 @@ class Region(c.Structure):
                 ("current", w.DWORD), ("kind", w.DWORD)]
 
 
-def reservations(pid):
+def reservations(pid, *, code=False):
     # Query ranges in the verified test process. No contents are read.
     if os.name != "nt" or c.sizeof(c.c_void_p) != 8:
         raise RuntimeError("Allocation measurements require 64-bit Windows Python.")
     k = c.WinDLL("kernel32", use_last_error=True)
     k.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
     k.OpenProcess.restype = w.HANDLE
-    k.VirtualQueryEx.argtypes = [w.HANDLE, c.c_void_p, c.POINTER(Region), c.c_size_t]
-    k.VirtualQueryEx.restype = c.c_size_t
     k.CloseHandle.argtypes = [w.HANDLE]
     handle = k.OpenProcess(0x400, False, pid)  # PROCESS_QUERY_INFORMATION
     if not handle:
         raise c.WinError(c.get_last_error())
     try:
-        result = {}
-        start, r = 0, Region()
-        while k.VirtualQueryEx(handle, start, c.byref(r), c.sizeof(r)):
-            if r.kind == 0x20000 and r.protection == 4:  # MEM_PRIVATE, PAGE_READWRITE
-                totals = result.setdefault(r.allocation, [0, 0])
-                totals[0] += r.size
-                if r.state == 0x1000:  # MEM_COMMIT
-                    totals[1] += r.size
-            start = (r.base or 0) + r.size
-        if c.get_last_error() != 87:  # ERROR_INVALID_PARAMETER at end of address space
-            raise c.WinError(c.get_last_error())
-        return list(result.values())
+        return process_reservations(handle, code=code)
     finally:
         k.CloseHandle(handle)
+
+
+def process_reservations(handle, *, code):
+    """Read allocation metadata using a caller-owned Windows process handle."""
+    if os.name != "nt" or c.sizeof(c.c_void_p) != 8:
+        raise RuntimeError("Allocation measurements require 64-bit Windows Python.")
+    k = c.WinDLL("kernel32", use_last_error=True)
+    k.VirtualQueryEx.argtypes = [w.HANDLE, c.c_void_p, c.POINTER(Region), c.c_size_t]
+    k.VirtualQueryEx.restype = c.c_size_t
+    result = {}
+    start, r = 0, Region()
+    while k.VirtualQueryEx(handle, start, c.byref(r), c.sizeof(r)):
+        if r.kind == 0x20000 and r.protection == (0x40 if code else 4):
+            # MEM_PRIVATE. Code reserves executable pages. The arena uses plain data.
+            totals = result.setdefault(r.allocation, [0, 0, 0] if code else [0, 0])
+            totals[0] += r.size
+            if r.state == 0x1000:  # MEM_COMMIT
+                totals[1] += r.size
+                if code and r.current == 0x40:
+                    totals[2] += r.size
+        start = (r.base or 0) + r.size
+    if c.get_last_error() != 87:  # ERROR_INVALID_PARAMETER at end of address space
+        raise c.WinError(c.get_last_error())
+    return list(result.values())
+
+
+def code_totals(cache_mib, ranges):
+    """Identify the test's contiguous code reservation, excluding non-executable guards."""
+    size = cache_mib * 1024 * 1024
+    found = [(commit, usable) for reserved, commit, usable in ranges if reserved == size]
+    if len(found) != 1 or not 0 < found[0][1] <= found[0][0] <= size:
+        raise RuntimeError("Could not identify a unique JIT code allocation")
+    return dict(reserved=size, committed=found[0][0], executable=found[0][1])
 
 
 def arena_totals(capacity, regions):

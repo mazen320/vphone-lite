@@ -43,6 +43,7 @@ jobs:
           JOBS: 3
           LITE_BUILD_FIXED_TLB: 1
           LITE_BUILD_STAGES: 1
+          LITE_BUILD_LAZY_CODE: 1
         run: |
           set -euo pipefail
           bash native/build-pair.sh .build/pair

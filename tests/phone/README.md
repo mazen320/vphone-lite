@@ -98,6 +98,8 @@ This test only observes the Windows host and the running emulator. It needs Pyth
 python -B tests/phone/pressure.py --vm 'F:\TestPhone' --out memory-1.csv
 ```
 
+For a developer build with a known code buffer size, add `--code-mib 2048` (or the actual size in MiB). The recorder also measures the reserved, committed and executable parts of that Windows allocation. It checks allocation metadata every five seconds and fails if the buffer cannot be identified uniquely. Code commit is already included in process private memory. Avoid adding it to the total.
+
 The recorder checks the phone folder, process identity, start time and both listening ports before sampling. It keeps a handle to that process. Early termination leaves an incomplete recording. Only the final row after the requested time has `complete=1`. This confirms the duration of the recording. Check for missing time and verify responsiveness separately.
 
 Each sample is about five seconds apart. `visible_mib` is RAM visible to Windows after hardware reservations. `available_mib` shows the amount Windows can readily use. `headroom_mib` is the difference between the system commit limit and committed memory. `resident_mib` includes shared pages. `private_mib` is process private committed memory. Peak counters cover the emulator's entire lifetime, including startup before recording. These numbers measure different resources and cannot be added together.

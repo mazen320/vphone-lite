@@ -61,16 +61,24 @@ def metrics(host, proc, reads):
                 faults=proc.faults)
 
 
-def sampler(stack, pid):
+def code_metrics(records, handle, cache):
+    sizes = records.code_totals(cache, records.process_reservations(handle, code=True))
+    return {"code_" + key + "_mib": round(value / 2**20, 3) for key, value in sizes.items()}
+
+
+def sampler(stack, pid, cache=None):
     kernel = c.WinDLL("kernel32", use_last_error=True)
     api = c.WinDLL("psapi", use_last_error=True)
     kernel.OpenProcess.argtypes = (c.c_uint32, c.c_int, c.c_uint32)
     kernel.OpenProcess.restype = c.c_void_p
-    # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION. Keep this exact process open.
-    handle = c.c_void_p(kernel.OpenProcess(0x101000, 0, pid))
+    # Hold the exact process open. Ask for QUERY_INFORMATION only for VirtualQueryEx.
+    access = 0x100000 | (0x400 if cache else 0x1000)
+    handle = c.c_void_p(kernel.OpenProcess(access, 0, pid))
     if not handle:
         raise c.WinError(c.get_last_error())
     stack.callback(kernel.CloseHandle, handle)
+    if cache:
+        records = measure.module("records", measure.HERE.parent / "tcg" / "records.py")
     reads = page_reads(stack)
     host, proc = Host(), Process()
 
@@ -93,7 +101,15 @@ def sampler(stack, pid):
             if exited():
                 return None
             raise c.WinError(error)
-        return metrics(host, proc, rate)
+        row = metrics(host, proc, rate)
+        if cache:
+            try:
+                row.update(code_metrics(records, handle, cache))
+            except (OSError, RuntimeError):
+                if exited():
+                    return None
+                raise
+        return row
     return sample
 
 
@@ -137,12 +153,14 @@ def main():
     p.add_argument("--vm", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--seconds", type=int, default=3600)
+    p.add_argument("--code-mib", type=int, choices=(1024, 2048, 3072, 4096),
+                   help="Also track the translator's code allocation of this exact size in MiB.")
     args = p.parse_args()
     if not 1 <= args.seconds <= 86400 or args.out.suffix.lower() != ".csv" or args.out.exists():
         p.error("Choose 1 to 86400 seconds and a new CSV path.")
     state = measure.session(args.vm)
     with ExitStack() as stack:
-        sample = sampler(stack, int(state["Pid"]))
+        sample = sampler(stack, int(state["Pid"]), args.code_mib)
         # Recheck after opening the handle so an intervening PID reuse cannot redirect sampling.
         if state != measure.session(args.vm):
             raise RuntimeError("The phone session changed.")

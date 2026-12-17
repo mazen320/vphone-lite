@@ -22,7 +22,11 @@ Run [the ARM memory checks](../tests/tcg/inline.py) with both `--control off` an
 
 The pinned [TLB bounds](https://github.com/atomsprout/qemu-vphone/blob/43f3f0a90adfe98c60248b378664a4117ceb8d24/accel/tcg/tlb-bounds.h) cap the number of entries at 2^(32 − page bits). With a 32-byte entry and a 16 KiB page, the original shifted address selects input bits 14 through 31 at most. A rotate by 9 wraps low address bits above the largest possible mask. The upper guest address still participates in the tag check. Tests include virtual addresses separated by 4 GiB. There was no consistent overall timing benefit, so this path is absent from launcher controls.
 
-### Compact translation records
+### Code buffer memory
+
+The optional [Windows code buffer experiment](../tests/tcg/CODE.md) delays commitment of unused translation regions. Build with `LITE_BUILD_LAZY_CODE=1`. The switch is disabled at runtime unless explicitly requested. The code buffer can still reach its previous size. Keep the launcher memory checks in place.
+
+## Compact translation records
 
 On the pinned native x64 backend, direct jumps store their destination in a displacement or in the far jump's constant pool slot. Five copies in the block record served only to pass the address to the patcher. Removing these five fields saves 40 bytes plus 24 bytes of alignment padding. The original linking locks, invalidation lists, cross-page checks and atomic instruction updates stay in use. Other backends and the interpreter keep their original fields. The native build checks the new structure size at compile time and exposes the stride through `info jit`.
 

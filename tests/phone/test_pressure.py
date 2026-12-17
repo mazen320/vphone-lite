@@ -21,6 +21,21 @@ class Pressure(unittest.TestCase):
         with self.assertRaises(ValueError):
             pressure.metrics(host, proc, 0)
 
+    def test_code_allocation_is_separate_from_total_commit(self):
+        records = pressure.measure.module("records", pressure.measure.HERE.parent / "tcg" / "records.py")
+        mib = 2**20
+        ranges = [[2048 * mib, 256 * mib, 256 * mib - 4096], [4 * mib, mib, mib]]
+        with patch.object(records, "process_reservations", return_value=ranges) as read:
+            self.assertEqual(pressure.code_metrics(records, 10, 2048),
+                             dict(code_reserved_mib=2048, code_committed_mib=256,
+                                  code_executable_mib=255.996))
+            read.assert_called_once_with(10, code=True)
+            with self.assertRaises(RuntimeError):
+                pressure.code_metrics(records, 10, 1024)
+            ranges.append(ranges[0])
+            with self.assertRaises(RuntimeError):
+                pressure.code_metrics(records, 10, 2048)
+
     def test_only_full_duration_gets_completion_mark(self):
         for early in (True, False):
             clock = [0]

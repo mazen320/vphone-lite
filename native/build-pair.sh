@@ -6,6 +6,8 @@ work=${1:-"$lite/.build/pair"}
 jobs=${JOBS:-8}
 fixed_tlb=${LITE_BUILD_FIXED_TLB:-0}
 stages=${LITE_BUILD_STAGES:-0}
+lazy_code=${LITE_BUILD_LAZY_CODE:-0}
+[[ $lazy_code == 0 || $lazy_code == 1 ]] || { echo 'Expected LITE_BUILD_LAZY_CODE=0 or 1' >&2; exit 1; }
 [[ $stages == 0 || $stages == 1 ]] || { echo 'Expected LITE_BUILD_STAGES=0 or 1' >&2; exit 1; }
 [[ $fixed_tlb == 0 || $fixed_tlb == 1 ]] || { echo 'Expected LITE_BUILD_FIXED_TLB=0 or 1' >&2; exit 1; }
 [[ ${MSYSTEM:-} == CLANG64 ]] || { echo 'Run in MSYS2 CLANG64.' >&2; exit 1; }
@@ -56,6 +58,9 @@ git -C "$cpu" apply "$lite/native/dispatch-cache.patch"
 if [[ $fixed_tlb == 1 ]]; then
     git -C "$cpu" apply "$lite/native/fixed-tlb.patch"
 fi
+if [[ $lazy_code == 1 ]]; then
+    git -C "$cpu" apply "$lite/native/lazy-code.patch"
+fi
 git -C "$gpu" apply "$lite/native/creation-cache.patch"
 if [[ $stages == 1 ]]; then
     renderer="$work/source/external/reims-vgpu"
@@ -80,5 +85,10 @@ if [[ $fixed_tlb == 1 ]]; then
     done
     python -B "$lite/tests/tcg/bench.py" candidate/qemu-system-aarch64.exe \
         --profile direct --cache 3072 --rounds 1 --samples 2
+fi
+if [[ $lazy_code == 1 ]]; then
+    python -B "$lite/tests/tcg/code_commit.py" candidate/qemu-system-aarch64.exe
+    python -B "$lite/tests/tcg/bench.py" candidate/qemu-system-aarch64.exe \
+        --profile lazy-code --cache 64 --rounds 1 --samples 2
 fi
 sha256sum reference/*.exe candidate/*.exe

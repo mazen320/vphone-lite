@@ -12,22 +12,22 @@ import threading
 import time
 
 from bench import BASE, CPU, START
-from records import CHUNK, arena_totals, reservations
+from records import CHUNK, arena_totals, code_totals, reservations
 
 COUNT = 262144
 
 
-def program():
+def program(count=COUNT):
     # Walk backward so forward-jump folding cannot combine the blocks.
     # Every add executes once. The first block in memory returns to the caller.
     words = [0xd2800000, 0, 0xd2a1201d]  # mov x0,#0 ; bl last ; mov x29,#0x09000000
     for shift in range(0, 32, 8):
         words += [0x5300001c | shift << 16 | (shift + 7) << 10, 0xb90003bc]
     words += [0xd503207f, 0x17ffffff, 0xd65f03c0]  # wfi ; b idle ; ret
-    words[1] = 0x94000000 | (len(words) + (COUNT - 1) * 2 - 1)
+    words[1] = 0x94000000 | (len(words) + (count - 1) * 2 - 1)
     # add w0,w0,#1 ; b ret (first) or b previous_add (remaining)
     return (struct.pack(f"<{len(words)}I", *words) + struct.pack("<II", 0x11000400, 0x17fffffe)
-            + struct.pack("<II", 0x11000400, 0x17fffffd) * (COUNT - 1))
+            + struct.pack("<II", 0x11000400, 0x17fffffd) * (count - 1))
 
 
 def jit_info(child):
@@ -69,14 +69,16 @@ def jit_info(child):
         watchdog.join()
 
 
-def run(exe, cache):
+def run(exe, cache, *, lazy=None, cpus=1, count=COUNT, records=True):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("VPHONE_", "QEMU_"))}
-    env.update(BASE, VPHONE_TB_ARENA="1")
+    env.update(BASE, VPHONE_TB_ARENA="1" if records else "0")
+    if lazy is not None:
+        env["VPHONE_LITE_LAZY_CODE"] = "1" if lazy else "0"
     with tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
-        (folder / "program.bin").write_bytes(program())
+        (folder / "program.bin").write_bytes(program(count))
         args = [str(exe), "-M", "virt", "-accel", f"tcg,tb-size={cache},thread=multi",
-                "-cpu", CPU, "-m", "64M", "-smp", "1", "-nodefaults", "-display", "none",
+                "-cpu", CPU, "-m", "64M", "-smp", str(cpus), "-nodefaults", "-display", "none",
                 "-monitor", "none", "-nic", "none", "-serial", "file:result.bin", "-qmp", "stdio",
                 "-device", f"loader,file=program.bin,addr={START:#x},cpu-num=0,force-raw=on"]
         with subprocess.Popen(args, env=env, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -94,18 +96,23 @@ def run(exe, cache):
                     except FileNotFoundError:
                         pass
                     time.sleep(0.05)
-                regions = reservations(child.pid)
+                if lazy is None:
+                    regions = reservations(child.pid)
+                else:
+                    code = code_totals(cache, reservations(child.pid, code=True))
                 info, err = jit_info(child)
             finally:
                 if child.poll() is None:
                     child.kill()
                     child.wait()
-        if child.returncode or (folder / "result.bin").read_bytes() != struct.pack("<I", COUNT):
+        if child.returncode or (folder / "result.bin").read_bytes() != struct.pack("<I", count):
             raise RuntimeError(f"QEMU exit {child.returncode} or checksum mismatch, stderr {err[:400]!r}")
     used, capacity = map(int, re.search(r"^gen code size\s+(\d+)/(\d+)", info, re.M).groups())
     blocks = int(re.search(r"^TB count\s+(\d+)", info, re.M)[1])
     flushes = int(re.search(r"^TB flush count\s+(\d+)", info, re.M)[1])
-    if not COUNT <= blocks < COUNT + 100 or flushes:
+    if lazy is not None:
+        return dict(blocks=blocks, code=used, capacity=capacity, flushes=flushes, **code)
+    if not count <= blocks < count + 100 or flushes:
         raise RuntimeError(f"Unexpected JIT statistics: {blocks} records, {flushes} clears")
     return dict(blocks=blocks, code=used, capacity=capacity, **arena_totals(capacity, regions))
 
