@@ -26,6 +26,41 @@ index c039148..a55084c 100644
          // DATA_ADD coalesces: several signals, one handler call.
          match &*self.new_frame_event_source.lock() {
              Some(source) => source.merge(1),
+diff --git a/crates/reims-vgpu-core/src/fifo/thread.rs b/crates/reims-vgpu-core/src/fifo/thread.rs
+--- a/crates/reims-vgpu-core/src/fifo/thread.rs
++++ b/crates/reims-vgpu-core/src/fifo/thread.rs
+@@ -238,6 +238,11 @@ impl<P: Platform> Fifo<P> {
+                     ],
+                 );
+             }
++            // DisplayTransaction2, DisplayTransaction3 or DisplaySwapMapping.
++            let display_request = matches!(command.command_id, 6..=8);
++            if display_request {
++                crate::trace::lite_stage(10);
++            }
+             let waited = (|| -> RaiseResult<_> {
+                 if barrier_count == 0 {
+                     return Ok(true);
+@@ -266,6 +271,9 @@ impl<P: Platform> Fifo<P> {
+                     continue;
+                 }
+             }
++            if display_request {
++                crate::trace::lite_stage(11);
++            }
+             // The read count publishes before the push, which may block.
+             self.advance();
+             if barrier_count != 0 {
+@@ -279,6 +287,9 @@ impl<P: Platform> Fifo<P> {
+                 );
+             }
+             self.push_stamp(command.stamp_value, command.command_id);
++            if display_request {
++                crate::trace::lite_stage(12);
++            }
+             let body = payload.get(..payload_len).unwrap_or(&[]);
+             self.dispatch(&command, body);
+             // ran: FIFO, opcode, stamp value: its handler returned
 diff --git a/crates/reims-vgpu-core/src/trace.rs b/crates/reims-vgpu-core/src/trace.rs
 index 8574a92..fdd8b52 100644
 --- a/crates/reims-vgpu-core/src/trace.rs

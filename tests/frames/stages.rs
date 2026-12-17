@@ -1,5 +1,6 @@
 //! Optional Windows x64 renderer markers, enabled only in a test build.
-//! One QPC reading and an atomic reservation per marker. No frame content.
+//! One QPC reading and a nonblocking slot reservation per marker. No frame content.
+//! Version 2 adds FIFO stages 10–12 to the original display and swapchain stages.
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -49,7 +50,7 @@ unsafe extern "system" {
     fn QueryPerformanceFrequency(freq: *mut i64) -> i32;
 }
 
-fn create() -> Option<(OwnedHandle, &'static Ring)> {
+fn create(version: u32) -> Option<(OwnedHandle, &'static Ring)> {
     let mut frequency = 0;
     // SAFETY: frequency points to writable LARGE_INTEGER storage.
     if unsafe { QueryPerformanceFrequency(&mut frequency) } == 0 || frequency <= 0 {
@@ -84,16 +85,19 @@ fn create() -> Option<(OwnedHandle, &'static Ring)> {
     let ring = unsafe {
         (*view).frequency = frequency;
         (*view).capacity = u32::try_from(N).ok()?;
-        (*view).version = 1;
+        (*view).version = version;
         &*view
     };
     Some((handle, ring))
 }
 
 pub(crate) fn install() {
-    if std::env::var("VPHONE_LITE_STAGES").as_deref() == Ok("1")
-        && RING.get_or_init(create).is_some()
-    {
+    let version = match std::env::var("VPHONE_LITE_STAGES").as_deref() {
+        Ok("1") => 1,
+        Ok("2") => 2,
+        _ => return,
+    };
+    if RING.get_or_init(|| create(version)).is_some() {
         reims_vgpu_core::trace::install_lite_stage(record);
     }
 }
@@ -102,6 +106,9 @@ fn record(stage: u8) {
     let Some(Some((_, ring))) = RING.get() else {
         return;
     };
+    if stage > 9 && ring.version == 1 {
+        return;
+    }
     let mut tick = 0;
     // SAFETY: tick points to writable LARGE_INTEGER storage.
     if unsafe { QueryPerformanceCounter(&mut tick) } == 0 {
@@ -115,10 +122,22 @@ fn record(stage: u8) {
     let Some(slot) = ring.events.get(offset) else {
         return;
     };
+    // If a writer was suspended for a full lap, never pair its old tick with
+    // another writer's newer stamp. Drop the conflicting record without waiting.
+    // A busy stamp has stage zero and fails the reader's validation.
+    let reservation = index.wrapping_add(1) << 8;
+    let old = slot.stamp.load(Ordering::Relaxed);
+    if old >= reservation || (old != 0 && old & 255 == 0) {
+        return;
+    }
+    if slot
+        .stamp
+        .compare_exchange(old, reservation, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
     slot.tick.store(time, Ordering::Relaxed);
     // The reader rejects partially published and overwritten slots.
-    slot.stamp.store(
-        (index.wrapping_add(1) << 8) | u64::from(stage),
-        Ordering::Release,
-    );
+    slot.stamp.store(reservation | u64::from(stage), Ordering::Release);
 }

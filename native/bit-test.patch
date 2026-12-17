@@ -1,0 +1,53 @@
+diff --git a/target/arm/tcg/translate-a64.c b/target/arm/tcg/translate-a64.c
+--- a/target/arm/tcg/translate-a64.c
++++ b/target/arm/tcg/translate-a64.c
+@@ -2629,19 +2629,43 @@
+     return true;
+ }
+ 
++#if defined(_WIN64) && defined(__x86_64__)
++static bool lite_bit_test;
++
++static void __attribute__((constructor)) lite_bit_test_init(void)
++{
++    const char *e = getenv("VPHONE_LITE_BIT_TEST");
++
++    lite_bit_test = e && !strcmp(e, "1");
++}
++#else
++#define lite_bit_test false
++#endif
++
+ static bool trans_TBZ(DisasContext *s, arg_tbz *a)
+ {
+     DisasLabel match;
+-    TCGv_i64 tcg_cmp;
+-
+-    tcg_cmp = tcg_temp_new_i64();
+-    tcg_gen_andi_i64(tcg_cmp, cpu_reg(s, a->rt), 1ULL << a->bitpos);
++    TCGv_i64 value = cpu_reg(s, a->rt);
++    uint64_t mask = UINT64_C(1) << a->bitpos;
++    TCGCond cond;
++
++    if (lite_bit_test) {
++        /* Branch directly on the single-bit mask. Keep the source live
++         * and let the host backend choose TEST or BT without a scratch
++         * register. TCG test conditions leave the guest NZCV untouched. */
++        cond = a->nz ? TCG_COND_TSTNE : TCG_COND_TSTEQ;
++    } else {
++        TCGv_i64 masked = tcg_temp_new_i64();
++        tcg_gen_andi_i64(masked, value, mask);
++        value = masked;
++        mask = 0;
++        cond = a->nz ? TCG_COND_NE : TCG_COND_EQ;
++    }
+ 
+     reset_btype(s);
+ 
+     match = gen_disas_label(s);
+-    tcg_gen_brcondi_i64(a->nz ? TCG_COND_NE : TCG_COND_EQ,
+-                        tcg_cmp, 0, match.label);
++    tcg_gen_brcondi_i64(cond, value, mask, match.label);
+     if (vphone_side_exit_ok(s, a->imm)) {
+         vphone_side_exit(s, match, a->imm);
+         return true;

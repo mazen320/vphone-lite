@@ -11,6 +11,7 @@ CAPACITY = 65536
 SIZE = HEADER.size + CAPACITY * RECORD.size
 NAMES = ("present", "ready", "signal", "callback", "acquire", "acquired",
          "committed", "scheduled", "returned")
+SCHEMAS = {1: NAMES, 2: NAMES + ("command", "dependencies", "enqueued")}
 
 
 def snapshot(pid):
@@ -47,7 +48,7 @@ def header(buf):
     if len(buf) != SIZE:
         raise ValueError("Unexpected stage ring size")
     freq, version, capacity, count = HEADER.unpack_from(buf)
-    if version != 1 or capacity != CAPACITY or freq <= 0 or count < 0:
+    if version not in SCHEMAS or capacity != CAPACITY or freq <= 0 or count < 0:
         raise ValueError("Unexpected stage counter format")
     return freq, count
 
@@ -55,20 +56,22 @@ def header(buf):
 def summarize(data, initial, begin, end, present_data, present_initial, leg_ms):
     """Count stage events in [queue start, next start). Events can belong to other frames."""
     freq, count = header(data)
+    version = HEADER.unpack_from(data)[1]
+    names = SCHEMAS[version]
     if initial < 0 or count < initial or count - initial >= CAPACITY:
         raise ValueError("Incomplete or overwritten stage trace")
     clock, _, calls = presents.checked_calls(present_data, present_initial, begin, end)
     if clock != freq or leg_ms <= 0:
         raise ValueError("Expected matching clocks and a positive drag period")
 
-    events = {name: [] for name in NAMES}
+    events = {name: [] for name in names}
     for i in range(initial, count):
         tick, stamp = RECORD.unpack_from(data, HEADER.size + (i % CAPACITY) * RECORD.size)
         stage = stamp & 255
-        if stamp >> 8 != i + 1 or not 1 <= stage <= len(NAMES):
+        if stamp >> 8 != i + 1 or not 1 <= stage <= len(names):
             raise ValueError("Uncommitted or invalid stage record")
         if begin <= tick < end:
-            events[NAMES[stage - 1]].append(tick)
+            events[names[stage - 1]].append(tick)
     for times in events.values():
         times.sort()  # Writers can reserve slots in a different order from their QPC reads.
 
@@ -86,6 +89,6 @@ def summarize(data, initial, begin, end, present_data, present_initial, leg_ms):
                       for name, ts in events.items()}
             gaps.append(dict(start_us=us(start - begin), duration_us=us(stop - start),
                              at_turn=leg(start) != leg(stop), counts=counts))
-    return dict(version=1, counts={name: len(ts) for name, ts in events.items()},
+    return dict(version=version, counts={name: len(ts) for name, ts in events.items()},
                 stages_us={name: [us(t - begin) for t in ts] for name, ts in events.items()},
                 queue_us=[us(t - begin) for t in queue], gaps=gaps)

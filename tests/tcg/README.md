@@ -2,6 +2,17 @@
 
 [bench.py](bench.py) exercises the real AArch64 translator with a small, self-contained instruction stream. It needs Python 3.9+ and a trusted QEMU executable with its dependencies. The test uses a temporary guest RAM image, one vCPU by default, 64 MiB of RAM, a 64 MiB TCG cache, no guest disk or networking, and no Apple software. Each guest shuts down through PSCI. Each child has a 60-second timeout.
 
+## Single-bit branches
+
+[bit_test.py](bit_test.py) checks all 64 bit positions, both branch senses, forward and backward displacements, isolated and inverted masks and the zero register. Each of 768 cases verifies the branch decision, NZCV and both halves of the input register or stack pointer. The two timed loops rotate a known value and checksum the fall-through additions.
+
+```powershell
+python -B tests/tcg/bit_test.py $candidate $candidate --rounds 10 --samples 5 --out branches.json
+python -B tests/tcg/bench.py $candidate --profile bit-test --cache 1 --rounds 1 --samples 1
+```
+
+Supply the same patched executable twice to isolate the switch, or a pinned reference first for a regression check. The script alternates process order, checks the cold sample, and compares warm process medians with each long-block setting. These loops intentionally concentrate conditional branches. Test real launches separately before enabling the switch.
+
 ## Code buffer commitment
 
 The [Windows allocation experiment](CODE.md) keeps the same cache capacity and commits code regions on demand. The `lazy-code` benchmark profile uses four vCPUs on both arms. Only CPU 0 executes the test.

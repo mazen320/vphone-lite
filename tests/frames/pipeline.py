@@ -14,9 +14,13 @@ ORDER = ("returned", "present", "ready", "signal", "callback", "acquire", "acqui
          "committed", "scheduled")
 SPANS = ("previous_return", "before_request", "display_wait", "frame_setup", "dispatch",
          "wake", "get_image", "encode", "schedule", "to_queue")
+FIFO_ORDER = ORDER[:1] + ("command", "dependencies", "enqueued") + ORDER[1:]
+FIFO_SPANS = SPANS[:1] + ("before_command", "dependency_wait", "stamp_publish", "before_present") + SPANS[2:]
 FIELDS = (["run", "round", "scheduling", "gap", "duration_us", "at_turn",
            "first_request_us", "first_callback_us"] +
           [key + "_count" for key in ORDER] + [key + "_us" for key in SPANS])
+FIFO_FIELDS = (FIELDS[:8] + ["first_command_us"] + [key + "_count" for key in FIFO_ORDER] +
+               [key + "_us" for key in FIFO_SPANS])
 ACTIVITY = ("threads", "moves", "excluded_pairs", "longest_ack_us", "longest_read_us")
 GROUP = ("pairs", "covered_us", "cycles_per_us", "max_thread_cycles_per_us",
          "median_ack_us", "p95_ack_us")
@@ -31,11 +35,14 @@ def times(values, expected):
     return values
 
 
-def intervals(pipeline, calls, long_count):
-    if pipeline["version"] != 1 or len(pipeline["gaps"]) != long_count:
+def intervals(pipeline, calls, long_count, fifo=False):
+    order = FIFO_ORDER if fifo else ORDER
+    if (type(pipeline["version"]) is not int or pipeline["version"] != (2 if fifo else 1)
+            or set(pipeline["counts"]) != set(order) or set(pipeline["stages_us"]) != set(order)
+            or len(pipeline["gaps"]) != long_count):
         raise ValueError("Invalid renderer report")
     queue = times(pipeline["queue_us"], calls)
-    stages = {k: times(pipeline["stages_us"][k], pipeline["counts"][k]) for k in ORDER}
+    stages = {k: times(pipeline["stages_us"][k], counter(pipeline["counts"], k)) for k in order}
     prior = -1
     for gap in pipeline["gaps"]:
         start, duration = gap["start_us"], gap["duration_us"]
@@ -49,18 +56,18 @@ def intervals(pipeline, calls, long_count):
         prior = pos
         end = queue[pos + 1]
         selected = {k: ts[bisect_left(ts, start):bisect_left(ts, end)] for k, ts in stages.items()}
-        counts = [gap["counts"][k] for k in ORDER]
-        if any(type(c) is not int or c < 0 or c > len(stages[k]) for k, c in zip(ORDER, counts)):
+        counts = [counter(gap["counts"], k) for k in order]
+        if any(c > len(stages[k]) for k, c in zip(order, counts)):
             raise ValueError("Invalid stage count")
         # The original counts use QPC ticks. Rounding to microseconds can move
         # a marker across a boundary. Suppress the timing when counts disagree.
         first = []
-        for name in ("present", "callback"):
+        for name in (("present", "callback", "command") if fifo else ("present", "callback")):
             events = selected[name]
             first.append(events[0] - start if events and len(events) == gap["counts"][name] else None)
-        spans = [None] * len(SPANS)
-        if all(c == len(selected[k]) == 1 for k, c in zip(ORDER, counts)):
-            stamps = [start, *(selected[k][0] for k in ORDER), end]
+        spans = [None] * (len(order) + 1)
+        if all(c == len(selected[k]) == 1 for k, c in zip(order, counts)):
+            stamps = [start, *(selected[k][0] for k in order), end]
             deltas = [b - a for a, b in zip(stamps, stamps[1:])]
             if min(deltas) >= 0:
                 spans = deltas
@@ -115,11 +122,11 @@ def activity_values(scroll):
     return values
 
 
-def rows(run, doc, activity=False):
+def rows(run, doc, activity=False, fifo=False):
     for meta, row in zip(observations(run, doc), doc["rows"]):
         s = row["scroll"]
         p = s["presents"]
-        values = intervals(s["pipeline"], counter(p, "calls"), counter(p, "at_least_50ms"))
+        values = intervals(s["pipeline"], counter(p, "calls"), counter(p, "at_least_50ms"), fifo)
         if activity:
             if p["calls"] < 2:
                 raise ValueError("Expected at least two queue calls")
@@ -132,14 +139,15 @@ def rows(run, doc, activity=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fifo", action="store_true", help="Require version 2 display command markers")
     parser.add_argument("--activity", action="store_true",
                         help="Export one row per --activity drag, comparing pairs inside and outside long gaps")
     parser.add_argument("files", type=Path, nargs="+")
     args = parser.parse_args()
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(ACTIVITY_FIELDS if args.activity else FIELDS)
+    writer.writerow(ACTIVITY_FIELDS if args.activity else FIFO_FIELDS if args.fifo else FIELDS)
     for path in args.files:
-        writer.writerows(rows(path.stem, json.loads(path.read_text(encoding="utf8")), args.activity))
+        writer.writerows(rows(path.stem, json.loads(path.read_text(encoding="utf8")), args.activity, args.fifo))
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ The default Lite package keeps the verified upstream executable. This directory 
 | --- | --- | --- |
 | [Compact translation records](compact-tb.patch) | Select **Compact** in a native build | Pass a jump destination directly to the x64 patcher. The 64-byte aligned storage per translated block drops from 320 to 256 bytes. |
 | [Indirect call cache](dispatch-cache.patch) | `VPHONE_LITE_DISPATCH=1` | After a single-target cache mismatch, check a small per-CPU table for a previously verified destination. |
+| [Single-bit branches](bit-test.patch) | `VPHONE_LITE_BIT_TEST=1` | For ARM64 TBZ and TBNZ, let the Windows x64 backend test one bit directly. Preserve the original exit paths and guest flags. See the [checks](../tests/tcg/README.md#single-bit-branches). |
 | [Precise flags](precise-flags.patch) | `VPHONE_LITE_SPLIT_CC=1` | Compare unchanged register operands directly for eligible forward conditional exits. Recompute the architecturally visible NZCV flags on both edges. Ordinary TCG liveness can then eliminate overwritten writes without discarding fault state. |
 | [TLB index](tlb-index.patch) | `VPHONE_LITE_TLB_INDEX=1` | On x64 hosts with BMI2, use a rotate and masked 32-bit index. This keeps the dynamic mask, complete address tag comparison and slow path. Experimental benchmark only. |
 | [Shader metadata](creation-cache.patch) | `VPHONE_CREATION_CACHE=1024` | Retain up to 1,024 small records in each of two shader metadata caches on Windows. The larger reflection cache keeps the stock limit. |

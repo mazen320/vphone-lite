@@ -22,6 +22,7 @@ PROFILES = {"upstream": {}, "short": {"VPHONE_LONG_TB": "0"},
             "embedded": {"VPHONE_LITE_FIXED_TLB": "table"},
             "direct": {"VPHONE_LITE_FIXED_TLB": "1"},
             "lazy-code": {"VPHONE_LITE_LAZY_CODE": "1"},
+            "bit-test": {"VPHONE_LITE_BIT_TEST": "1"},
             "local-dispatch": {"VPHONE_LITE_DISPATCH": "1"},
             "combined": {"VPHONE_LITE_SPLIT_CC": "1", "VPHONE_LITE_TLB_INDEX": "1"},
             "flags": {"VPHONE_FLAGS": "1"}, "no-ibc": {"VPHONE_IBC": "0"}}
@@ -544,7 +545,7 @@ def main():
             candidate: (opts.candidate_exe.resolve(strict=True) if opts.candidate_exe else exe, profile)}
     # QEMU silently ignores unknown environment settings. Catch an accidental
     # comparison against an unpatched binary before accepting timing numbers.
-    if profile in ("index", "split", "combined", "local-dispatch", "embedded", "direct", "lazy-code"):
+    if profile in ("index", "split", "combined", "local-dispatch", "embedded", "direct", "lazy-code", "bit-test"):
         with arms[candidate][0].open("rb") as source, mmap.mmap(
                 source.fileno(), 0, access=mmap.ACCESS_READ) as binary:
             for key in PROFILES[profile]:

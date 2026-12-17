@@ -53,7 +53,7 @@ build_one() {
     cp out/qemu-release/qemu-system-aarch64.exe "$1/"
     "$1/qemu-system-aarch64.exe" --version
 }
-cpu_patches=(precise-flags tlb-index compact-tb dispatch-cache)
+cpu_patches=(precise-flags tlb-index compact-tb dispatch-cache bit-test)
 if [[ $timing == 1 ]]; then cpu_patches+=(translation-time); fi
 if [[ $fixed_tlb == 1 ]]; then cpu_patches+=(fixed-tlb); fi
 if [[ $lazy_code == 1 ]]; then cpu_patches+=(lazy-code); fi
@@ -90,7 +90,11 @@ python -B "$lite/tests/tcg/bench.py" reference/qemu-system-aarch64.exe \
     --candidate-exe candidate/qemu-system-aarch64.exe --profile combined --rounds 2 --samples 2
 python -B "$lite/tests/tcg/bench.py" reference/qemu-system-aarch64.exe \
     --candidate-exe candidate/qemu-system-aarch64.exe --cache 3072 --rounds 1 --samples 1
+python -B "$lite/tests/tcg/bit_test.py" reference/qemu-system-aarch64.exe \
+    candidate/qemu-system-aarch64.exe --rounds 2 --samples 2
 for cache in 1 64 3072; do
+    python -B "$lite/tests/tcg/bench.py" candidate/qemu-system-aarch64.exe \
+        --cache "$cache" --profile bit-test --rounds 1 --samples 1
     python -B "$lite/tests/tcg/bench.py" candidate/qemu-system-aarch64.exe \
         --cache "$cache" --profile local-dispatch --rounds 1 --samples 1
 done

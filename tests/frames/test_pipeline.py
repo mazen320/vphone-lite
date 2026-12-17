@@ -49,6 +49,32 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(out["first_callback_us"], 44000)
         self.assertEqual(sum(out[k + "_us"] for k in p.SPANS), out["duration_us"])
 
+    def test_fifo_requires_ordered_unambiguous_markers(self):
+        for cmd, ready, complete in (([39000], [39500], True), ([39000], [39000], True),
+                                     ([], [39500], False), ([39000], [38500], False),
+                                     ([39000, 39001], [39500], False)):
+            data = make(dict(command=cmd, dependencies=ready, enqueued=[40000]))
+            data["version"] = 2
+            item, = p.intervals(data, 2, 1, fifo=True)
+            self.assertEqual(len(item), len(p.FIFO_FIELDS) - 4)
+            out = dict(zip(p.FIFO_FIELDS[4:], item))
+            self.assertEqual(out["command_count"], len(cmd))
+            self.assertEqual(out["first_command_us"], cmd[0] if cmd else None)
+            self.assertNotIn("before_request_us", out)
+            if complete:
+                self.assertEqual(out["before_command_us"], 38500)
+                self.assertEqual(out["dependency_wait_us"], ready[0] - cmd[0])
+                self.assertEqual(out["before_present_us"], 1000)
+                self.assertEqual(sum(out[k + "_us"] for k in p.FIFO_SPANS), 50000)
+            else:
+                self.assertTrue(all(out[k + "_us"] is None for k in p.FIFO_SPANS))
+
+    def test_incompatible_schema(self):
+        for data, fifo in ((make(), True), (dict(make(), version=2), False),
+                           (dict(make(), version=2), True)):
+            with self.assertRaises(ValueError):
+                list(p.intervals(data, 2, 1, fifo=fifo))
+
     def test_multiple_missing_and_overlapping_markers(self):
         for changes in ({"signal": [43000, 43900]}, {"returned": []}, {"acquired": [43333]}):
             out = record(make(changes))

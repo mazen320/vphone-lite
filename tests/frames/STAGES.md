@@ -1,8 +1,23 @@
 # Finding a pause between frames
 
-The [Vulkan layer](README.md) measures the start and end of each presentation call. This optional developer build adds nine markers in the host display path. Both use the Windows performance counter. Compare markers inside each long gap to find which intervals warrant further profiling.
+The [Vulkan layer](README.md) measures the start and end of each presentation call. This optional developer build adds nine markers in the host display path and optionally three more in the command reader. Both use the Windows performance counter. Compare markers inside each long gap to find which intervals warrant further profiling.
 
 See the [two-boot Settings results](FLOW.md) for timing breakdowns and remaining uncertainties.
+
+## Include display commands
+
+Use the same build and drag procedure below. Set `$env:VPHONE_LITE_STAGES = '2'` before starting the emulator and export with `python -B tests/frames/pipeline.py --fifo run.json`. Version 1 remains available with the original commands. Each export requires a single version. Add `--fifo` to an activity export from a version 2 build too.
+
+For each gap of at least 50 ms, the new columns split the old `before_request_us` interval into four parts.
+
+| Interval | Time measured |
+| --- | --- |
+| `before_command_us` | Previous presentation return to the FIFO reader reaching a complete display command (opcodes 6–8) |
+| `dependency_wait_us` | Checking the command's barriers through successful completion, including any descheduling |
+| `stamp_publish_us` | Advancing the reader and pushing the stamp, which can block |
+| `before_present_us` | From that push through dispatch to entry into the display presentation path |
+
+The first command offset is relative to the previous queue call. Only a single ordered set of markers with matching counts gets a full timing breakdown. Missing, repeated or overlapping stages leave blank durations. Other queues can run concurrently. A late command could reflect guest work, scheduling or earlier queued work. A marker timestamp cannot identify a guest CPU bottleneck on its own.
 
 ## Make the test build
 

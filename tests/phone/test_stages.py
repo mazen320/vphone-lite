@@ -8,9 +8,9 @@ import stages as s
 from test_presents import ring as frames
 
 
-def ring(rows=(), first=0):
+def ring(rows=(), first=0, version=1):
     buf = bytearray(s.SIZE)
-    s.HEADER.pack_into(buf, 0, 1000, 1, s.CAPACITY, first + len(rows))
+    s.HEADER.pack_into(buf, 0, 1000, version, s.CAPACITY, first + len(rows))
     for i, (tick, stage) in enumerate(rows, first):
         offset = s.HEADER.size + i % s.CAPACITY * s.RECORD.size
         s.RECORD.pack_into(buf, offset, tick, ((i + 1) << 8) | stage)
@@ -37,6 +37,18 @@ class StageTimings(unittest.TestCase):
         self.assertEqual(stats["gaps"], [dict(start_us=460000, duration_us=50000,
                                               at_turn=True, counts=counts)])
         self.assertEqual(json.loads(json.dumps(stats)), stats)
+
+    def test_versioned_display_commands(self):
+        calls = frames([(1100, 1101, 0, 1), (1200, 1201, 0, 1)])
+        data = ring([(1199, 12), (1100, 10), (1111, 11), (1200, 10)], version=2)
+        report = s.summarize(data, 0, 1000, 1300, calls, 0, 500)
+        self.assertEqual(report["version"], 2)
+        self.assertEqual(report["stages_us"]["command"], [100000, 200000])
+        gap, = report["gaps"]
+        self.assertEqual([gap["counts"][k] for k in s.SCHEMAS[2][9:]], [1, 1, 1])
+        for version, stage in ((2, 0), (2, 13), (1, 10), (3, 1)):
+            with self.subTest(version=version, stage=stage), self.assertRaises(ValueError):
+                s.summarize(ring([(1130, stage)], version=version), 0, 1000, 1300, calls, 0, 500)
 
     def test_invalid_stamp_or_stage_even_beyond_end(self):
         for stamp in (0, 256, 266, 513):
