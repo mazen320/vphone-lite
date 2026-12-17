@@ -17,6 +17,7 @@ namespace Lite
         public bool WslReady, Sparse;
         public int RamGiB = -1, AvailableMiB = -1, CommitFreeMiB = -1, FreeGiB = -1, Cores = -1;
         public int WslMemoryMiB = -1, CacheMiB = 2048;
+        internal int OriginalCacheMiB = 2048;
         public long LargeCacheMask;
         public int InheritedGuestLimit, LocalGuestLimit;
     }
@@ -61,10 +62,40 @@ namespace Lite
                 || (pc.CommitFreeMiB >= 0 && pc.CommitFreeMiB < floor);
         }
 
+        internal static int ProfileEstimateMiB(PcInfo pc, int cacheMiB, bool smallPhone)
+        {
+            if (smallPhone) cacheMiB = MinimumCacheMiB;
+            else if (cacheMiB == 0) cacheMiB = pc.OriginalCacheMiB;
+            return LaunchEstimateMiB(cacheMiB,smallPhone);
+        }
+
+        internal static string MemoryAdvice(PcInfo pc, int cacheMiB, bool smallPhone)
+        {
+            int estimate = ProfileEstimateMiB(pc,cacheMiB,smallPhone);
+            bool ram = pc.AvailableMiB >= 0 && pc.AvailableMiB < estimate;
+            bool commit = pc.CommitFreeMiB >= 0 && pc.CommitFreeMiB < estimate;
+            if (!ram && !commit) return null;
+
+            string limit = ram && commit ? "Low RAM and commit headroom. " :
+                ram ? "Low available RAM. " : "Low Windows commit headroom. ";
+            // A single known limit can justify a warning. Check both before
+            // recommending a profile, keeping the full guest whenever it fits.
+            if (!smallPhone && pc.AvailableMiB >= 0 && pc.CommitFreeMiB >= 0) {
+                if (!MemoryTight(pc)) return limit + "Try Low memory.";
+                if (!MemoryTight(pc,true)) return limit + "Try the 4 GiB phone (test).";
+            }
+            return limit + "Close unused apps.";
+        }
+
+        static int CacheCeiling(int totalGiB)
+        {
+            return totalGiB >= 60 ? 8192 : totalGiB >= 30 ? 6144 : totalGiB >= 22 ? 4096 : MinimumCacheMiB;
+        }
+
         // Keep the upstream ceilings and the minimum even below the estimate.
         public static int CacheBudget(int totalGiB, int availableMiB, int commitFreeMiB)
         {
-            int cap = totalGiB >= 60 ? 8192 : totalGiB >= 30 ? 6144 : totalGiB >= 22 ? 4096 : MinimumCacheMiB;
+            int cap = CacheCeiling(totalGiB);
             int available = Math.Min(availableMiB, commitFreeMiB);
             // Keep another GiB of translations when it fits between upstream tiers.
             while (cap > MinimumCacheMiB && LaunchEstimateMiB(cap) > available) cap -= 1024;
@@ -82,7 +113,13 @@ namespace Lite
                 pc.AvailableMiB = MiB(m.Available);
                 pc.CommitFreeMiB = MiB(m.CommitFree);
                 // Use the unrounded total when applying the upstream tier thresholds.
-                pc.CacheMiB = CacheBudget((int)(m.Total >> 30), pc.AvailableMiB, pc.CommitFreeMiB);
+                int totalGiB = (int)(m.Total >> 30);
+                pc.CacheMiB = CacheBudget(totalGiB, pc.AvailableMiB, pc.CommitFreeMiB);
+                // Original leaves the cache up to vphone.ps1, including its optional override.
+                int original;
+                pc.OriginalCacheMiB = int.TryParse(Environment.GetEnvironmentVariable("VPHONE_TB_SIZE"),
+                    System.Globalization.NumberStyles.None, null, out original)
+                    ? Math.Min(16384, Math.Max(1024, original)) : CacheCeiling(totalGiB);
             }
             return pc.CacheMiB;
         }

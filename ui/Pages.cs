@@ -9,8 +9,6 @@ using System.Windows.Media;
 
 namespace Lite {
     internal sealed partial class Launcher {
-        const string MemoryAdvice="Memory is tight. Closing unused apps may help.";
-
         static ComboBox Select(string name,string[] items,int value) {
             var box=new ComboBox {ItemsSource=items,SelectedIndex=value,MinHeight=36,Padding=new Thickness(10,6,10,6),
                 Background=Brushes.White,Foreground=B(Ink),VerticalContentAlignment=VerticalAlignment.Center};
@@ -207,10 +205,18 @@ namespace Lite {
             };
             var check=Add(new CheckBox{Content="Show frame rates in this launcher",IsChecked=statistics,VerticalContentAlignment=VerticalAlignment.Center},14);
             check.Click+=(s,e)=>statistics=check.IsChecked==true;
-            var warning=Banner(MemoryAdvice,true);
+            Func<int> cache=()=>mode==2?0:mode==0?pc.CacheMiB:2048;
+            var warning=Banner("",true);
+            Func<int,string> displayMemory=mib=>mib<0?"Unknown":mib.ToString("N0")+" MiB";
             Action updateMemory=()=>{
                 phoneInfo.Text=(mode==3?"4":"8")+" GiB RAM"+details;
-                warning.Visibility=Checks.MemoryTight(pc,mode==3)?Visibility.Visible:Visibility.Collapsed;
+                string advice=Checks.MemoryAdvice(pc,cache(),mode==3);
+                ((TextBlock)warning.Child).Text=advice??"";
+                warning.ToolTip="Estimated launch budget    "+displayMemory(Checks.ProfileEstimateMiB(pc,cache(),mode==3))+
+                    "\nAvailable RAM    "+displayMemory(pc.AvailableMiB)+
+                    "\nWindows commit headroom    "+displayMemory(pc.CommitFreeMiB)+
+                    "\n\nCommit headroom is the memory Windows can still reserve\nacross RAM and the paging file. Both readings can change.";
+                warning.Visibility=advice!=null?Visibility.Visible:Visibility.Collapsed;
             };
             profile.SelectionChanged+=(s,e)=>{
                 if(profile.SelectedIndex<0)return;
@@ -219,7 +225,7 @@ namespace Lite {
             };
             updateMemory();
             Add(Btn(rt.Installed?"Launch phone":"Download runtime (78.4 MiB) and launch",()=>
-                Operate("launch",path,mode==2?0:mode==0?pc.CacheMiB:2048),true),16);
+                Operate("launch",path,cache()),true),16);
         }
     }
 }

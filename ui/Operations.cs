@@ -99,7 +99,7 @@ namespace Lite {
             timer.Tick+=delegate{Tick();};
             clock=Stopwatch.StartNew();timer.Start();
             Exception error=null;
-            bool memoryTight=false;
+            string memoryAdvice=null;
             try {
                 await Task.Run(()=>rt.Ensure(installer,Status,token));
                 token.ThrowIfCancellationRequested();
@@ -119,8 +119,8 @@ namespace Lite {
                     var memory=new PcInfo();
                     Checks.UpdateMemory(memory);
                     if(cache>2048) cache=Math.Min(cache,memory.CacheMiB);
-                    memoryTight=Checks.MemoryTight(memory,smallPhone);
-                    if(memoryTight) Banner(MemoryAdvice,true);
+                    memoryAdvice=Checks.MemoryAdvice(memory,cache,smallPhone);
+                    if(memoryAdvice!=null) Banner(memoryAdvice,true);
                     var session=new LaunchSettings(graphics,statistics,translator,rt.HasNative,localCpu);
                     await Task.Run(()=>rt.StartPhone(folder,cache,session,smallPhone));
                 }
@@ -131,7 +131,7 @@ namespace Lite {
                 bool stopped=token.IsCancellationRequested;
                 Header("VPHONE LITE",stopped?"Operation stopped":"We couldn’t finish",
                     stopped?"You can try again when you’re ready.":error.Message,Home);
-                if(memoryTight) Banner(MemoryAdvice,true);
+                if(memoryAdvice!=null) Banner(memoryAdvice,true);
                 if(operation=="make") {
                     if(File.Exists(rt.Log))Add(Btn("View setup log",()=>Open(rt.Log)),16);
                     Add(Btn("Review setup",Setup,true),12);
@@ -146,7 +146,7 @@ namespace Lite {
                 Add(Btn("Continue",Home,true),22);return;
             }
             Header("PHONE SESSION","Launch requested","The phone opens in its own window. Its first boot can take several minutes. You can close this launcher.",Home);
-            if(memoryTight) Banner(MemoryAdvice,true);
+            if(memoryAdvice!=null) Banner(memoryAdvice,true);
             if(statistics) SessionStats(folder);
             Space(14);KV("Phone memory",smallPhone?"4 GiB (experimental)":"8 GiB");
             KV("Translation cache",cache>0?cache/1024+" GiB":"Original");

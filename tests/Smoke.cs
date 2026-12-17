@@ -10,6 +10,33 @@ using System.Threading;
 namespace Lite {
     internal class Smoke {
         static void Expect(bool pass,string name) { if(!pass)throw new Exception(name); }
+        static void CheckMemoryAdvice() {
+            var pc=new PcInfo {CacheMiB=4096,OriginalCacheMiB=8192};
+            Expect(Checks.MemoryAdvice(pc,pc.CacheMiB,false)==null,"Missing readings should be quiet");
+            Expect(Checks.ProfileEstimateMiB(pc,0,false)==24576 && Checks.ProfileEstimateMiB(pc,4096,false)==17408 &&
+                Checks.ProfileEstimateMiB(pc,0,true)==9728,"Memory estimates must track the selected profile");
+            pc.CommitFreeMiB=12000;
+            string warning=Checks.MemoryAdvice(pc,2048,false);
+            Expect(warning.Contains("commit") && warning.Contains("Close unused apps"),"Unknown RAM cannot confirm a smaller profile");
+            pc.AvailableMiB=12000; pc.CommitFreeMiB=-1;
+            warning=Checks.MemoryAdvice(pc,2048,false);
+            Expect(warning.Contains("RAM") && warning.Contains("Close unused apps"),"Unknown commit cannot confirm a smaller profile");
+            pc.AvailableMiB=13824; pc.CommitFreeMiB=18000;
+            Expect(Checks.MemoryAdvice(pc,pc.CacheMiB,false).Contains("Low memory"),"Keep 8 GiB when a smaller cache fits");
+            Expect(Checks.MemoryAdvice(pc,2048,false)==null,"Low memory profile fits exactly");
+            pc.AvailableMiB=18000;
+            Expect(Checks.MemoryAdvice(pc,pc.CacheMiB,false)==null && Checks.MemoryAdvice(pc,0,false).Contains("Low memory"),
+                "Original and Automatic have different cache estimates");
+            pc.CommitFreeMiB=9728;
+            warning=Checks.MemoryAdvice(pc,2048,false);
+            Expect(warning.Contains("commit") && warning.Contains("4 GiB phone"),"Smaller profile fits exact commit boundary");
+            pc.CommitFreeMiB--; pc.AvailableMiB=12000;
+            warning=Checks.MemoryAdvice(pc,2048,false);
+            Expect(warning.Contains("RAM") && warning.Contains("commit") && warning.Contains("Close unused apps"),"Both limits tight");
+            warning=Checks.MemoryAdvice(pc,2048,true);
+            Expect(!warning.Contains("RAM") && warning.Contains("commit") && warning.Contains("Close unused apps"),"Smaller profile still tight");
+        }
+
         // Opt in only on a clean runner. Invoke the pinned launch script with a
         // stand-in executable, no phone window, and a temporary roaming profile.
         static void LaunchCheck(Runtime rt) {
@@ -161,23 +188,27 @@ namespace Lite {
                 l.ShowReady(@"D:\Phones\iPhone 16",pc,18L<<30);
                 Render(l,"launch-restricted",932,645);
                 var body=(StackPanel)l.Win.FindName("Body");
-                Func<bool> memoryWarning=()=>body.Children.OfType<Border>().Where(b=>b.Visibility==Visibility.Visible).Select(b=>b.Child)
-                    .OfType<TextBlock>().Any(t=>t.Text.StartsWith("Memory is tight."));
-                Expect(!memoryWarning(),"Unexpected warning with enough RAM and unknown commit");
+                CheckMemoryAdvice();
+                Func<string> memoryWarning=()=>body.Children.OfType<Border>().Where(b=>b.Visibility==Visibility.Visible).Select(b=>b.Child)
+                    .OfType<TextBlock>().Select(t=>t.Text).FirstOrDefault()??"";
+                Expect(memoryWarning()=="","Unexpected warning with enough RAM and unknown commit");
                 pc.RamGiB=16; pc.AvailableMiB=12000; pc.CommitFreeMiB=22000; pc.CacheMiB=2048;
                 l.ShowReady(@"D:\Phones\iPhone 16",pc,18L<<30);
                 Render(l,"launch-low-memory",932,645);
-                Expect(memoryWarning(),"Low physical memory warning missing");
+                Expect(memoryWarning().Contains("RAM") && memoryWarning().Contains("4 GiB phone"),"Low physical memory advice missing");
                 Expect(body.Children.OfType<Button>().Last().IsEnabled,"Memory warning blocked launch");
                 var choices=body.Children.OfType<DockPanel>().SelectMany(row=>row.Children.OfType<ComboBox>()).ToArray();
                 Expect(choices.Length==(rt.HasNative?3:2),"CPU selector availability");
+                Expect(choices[0].SelectedIndex==0,"Advice changed the selected profile");
+                choices[0].SelectedIndex=1;
+                Expect(memoryWarning().Contains("4 GiB phone"),"Low memory cannot lower an existing 2 GiB cache");
                 choices[0].SelectedIndex=3;
-                Expect(!memoryWarning(),"Stale warning after selecting smaller phone");
+                Expect(memoryWarning()=="","Stale warning after selecting smaller phone");
                 Expect(body.Children.OfType<Border>().Select(b=>b.Child).OfType<DockPanel>()
                     .SelectMany(row=>row.Children.OfType<TextBlock>()).Any(t=>t.Text.StartsWith("4 GiB RAM")),"Stale phone memory");
                 Render(l,"launch-four-gib",932,645);
                 choices[0].SelectedIndex=0;
-                Expect(memoryWarning(),"Missing warning after returning to Automatic");
+                Expect(memoryWarning().Contains("4 GiB phone"),"Missing warning after returning to Automatic");
                 if(rt.HasNative){
                     var cpu=choices[1]; var graphics=choices[2];
                     Expect(cpu.SelectedIndex==0,"Start on original translator");

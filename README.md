@@ -22,7 +22,9 @@ Start with **Memory profile → Automatic**. Lite checks free RAM and Windows co
 
 If Windows starts paging or memory is tight, shut down the phone and try **4 GiB phone · 2 GiB cache (test)**. It sets both guest memory and the graphics memory backend to 4 GiB for this launch. These share one allocation. Some apps may reload sooner. A small cache can also cause pauses as translations are rebuilt. Return to Automatic after shutdown if an app struggles. Shut down from the phone window before restarting Windows.
 
-The memory warning is advisory. It appears when available RAM or Windows commit headroom falls below the planning estimate of 13.5 GiB for the usual phone or 9.5 GiB for the smaller one. Each estimate allows for guest memory, 2 GiB of translated code, up to 1.5 GiB of block records and a 2 GiB margin. Actual usage varies. [The first iOS trials](tests/phone/MEMORY.md) ran on a 64 GB PC. This experimental profile still needs testing on physical 16 GB PCs.
+The launcher warns when the selected profile may exceed available RAM or the memory Windows can still commit. Hover over the warning to compare both readings with the estimated budget. On a 16 GB PC, **Automatic** and **Low memory** can already use the same 2 GiB cache. In that case, only the smaller phone profile reduces the estimate further. Lite suggests a smaller profile only if both readings support it. Your selection stays in place.
+
+With a 2 GiB cache, the planning estimates are 13.5 GiB for the usual phone and 9.5 GiB for the smaller one. Each includes guest memory, the translation cache, a block record allowance of 75% of the cache and a 2 GiB margin. Actual usage varies. [The first iOS trials](tests/phone/MEMORY.md) ran on a 64 GB PC. This experimental profile still needs testing on physical 16 GB PCs.
 
 The [developer engine](tests/phone/RECLAIM.md) can return unused translation memory to Windows. In four short matched boots, average physical memory use fell by 509 MiB. The public preview still uses the original engine. See the [frame timing study](tests/frames/FLOW.md) for results at different scroll positions.
 
