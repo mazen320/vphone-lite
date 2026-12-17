@@ -34,12 +34,14 @@ class Helpers(unittest.TestCase):
         self.assertIsInstance(topology(), list)
 
     def test_missing_launch_results_are_not_zero_times(self):
-        row = dict(mode="reference", launch=[dict(appeared=-1, settled=-1, cpu_s=-1),
+        row = dict(mode="reference", launch=[dict(appeared=-1, settled=-1, cpu_s=-1, terminate_error=True),
                                              dict(appeared=1.2, settled=2.5, cpu_s=3)],
-                   scroll=dict(guest=dict(mean_fps=51.0, lowest_fps=34.8,
+                   scroll=dict(cores=2.4, guest=dict(mean_fps=51.0, lowest_fps=34.8,
                                           p95_interval_max_gap_ms=None), window=None))
         data = summary([row])["reference"]
         self.assertEqual(data["appeared_missing"], 1)
+        self.assertEqual(data["terminate_errors"], 1)
+        self.assertEqual(data["scroll_cores"], 2.4)
         self.assertEqual(data["appeared"], 1.2)
         self.assertIsNone(data["window_mean_fps"])
         self.assertIsNone(data["guest_p95_interval_max_gap_ms"])

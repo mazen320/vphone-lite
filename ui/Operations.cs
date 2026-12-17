@@ -37,14 +37,33 @@ namespace Lite {
         internal static string Latest(string log, string prefix) {
             return log.Split('\n').Select(v=>v.Trim().TrimStart('\uFEFF')).LastOrDefault(v=>v.StartsWith(prefix,StringComparison.Ordinal));
         }
+        internal static string SetupDetail(string tail) {
+            // The Linux builder uses ANSI colors and can run for hours between maker steps.
+            // Only show known phases from its output. Never display arbitrary log lines here.
+            string detail=null;
+            foreach(string line in Regex.Replace(tail,@"\x1B\[[0-9;]*m","").Split('\n')) {
+                string s=line.Trim().TrimStart('\uFEFF');
+                if(s.StartsWith("STEP ",StringComparison.Ordinal))detail="Working…";
+                if(s.StartsWith("PROGRESS ",StringComparison.Ordinal) && s.Length<240)detail=s.Substring(9);
+                switch(s) {
+                    case "==> ▶ firmware":detail="Downloading and checking the firmware…";break;
+                    case "==> ▶ gpu-driver":detail="Restoring the temporary system for the graphics driver…";break;
+                    case "==> ▶ prepare":detail="Preparing the phone files…";break;
+                    case "==> ▶ patch":detail="Preparing iOS for the virtual hardware…";break;
+                    case "==> ▶ restore":detail="Restoring iOS to the virtual phone. This can take a while.";break;
+                    case "==> ▶ cfw":detail="Finishing the phone installation…";break;
+                }
+            }
+            return detail;
+        }
         void Tick() {
             if(!busy || cancellation==null || cancellation.IsCancellationRequested)return;
             if(making) {
                 string log=ReadTail(rt.Log);
                 string step=Latest(log,"STEP ");
                 if(step!=null)current.Text=step.Substring(5);
-                string msg=Latest(log,"PROGRESS ");
-                if(msg!=null && msg.Length<240)secondary.Text=msg.Substring(9);
+                string msg=SetupDetail(log);
+                if(msg!=null)secondary.Text=msg;
             }
             if(clock.Elapsed.TotalSeconds>4)runtimeTag.Text="Elapsed   "+clock.Elapsed.ToString(@"hh\:mm\:ss");
         }

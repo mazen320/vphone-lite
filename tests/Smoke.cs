@@ -79,6 +79,10 @@ namespace Lite {
                 Expect(native.Native && start.EnvironmentVariables["VPHONE_CREATION_CACHE"]=="1024" &&
                     start.EnvironmentVariables["VPHONE_LITE_SPLIT_CC"]=="1" && !start.EnvironmentVariables.ContainsKey("VPHONE_FLAGS"),"Native switch isolation");
                 Expect(!new LaunchSettings(2,true,true,true).Native && !new LaunchSettings(1,true,true,false).Native,"Stock fallback");
+                start.EnvironmentVariables["VPHONE_LITE_TLB_INDEX"]="1";
+                new LaunchSettings(1,false,false,true).Apply(start);
+                Expect(!start.EnvironmentVariables.ContainsKey("VPHONE_LITE_TLB_INDEX") &&
+                    !start.EnvironmentVariables.ContainsKey("VPHONE_LITE_SPLIT_CC"),"Unselected experiments leaked into graphics comparison");
                 if(rt.HasNative) {
                     Expect(File.Exists(rt.NativePath()),"Native checksum");
                     var altered=new Runtime(root,root);
@@ -104,6 +108,10 @@ namespace Lite {
                 l.RuntimePage();Render(l,"runtime",932,645);
                 Expect(rt.StartArgs(@"C:\a b\foo",true).EndsWith(" -VM \"C:\\a b\\foo\" -Safe"),"Quoted path");
                 Expect(Launcher.Latest("STEP old\nSomething else\nSTEP new\n","STEP ")=="STEP new","Latest setup progress");
+                string phases="PROGRESS old\nSTEP 5/6 New\n\x1b[1;34m==>\x1b[0m ▶ restore\nsome unrelated line\n";
+                Expect(Launcher.SetupDetail(phases).StartsWith("Restoring iOS"),"Linux restore progress");
+                Expect(Launcher.SetupDetail(phases+"STEP 6/6 Copy\nPROGRESS Copying\n")=="Copying","Maker step changed");
+                Expect(Launcher.SetupDetail("unknown\n")==null,"Skip unrelated log output");
                 Expect(!rt.Installed,"unexpected existing runtime");
                 File.WriteAllText(Path.Combine(root,"bad.bin"),"bad");
                 try{rt.Ensure(Path.Combine(root,"bad.bin"),delegate{},CancellationToken.None);throw new Exception("Invalid installer accepted");}catch(InvalidDataException){}

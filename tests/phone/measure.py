@@ -71,6 +71,7 @@ def scroll(bench, report, q, pid, log, duration):
     finally:
         q.touch(0.5, 0.5, False)
     elapsed = time.monotonic() - start
+    cpu_used = bench.cpu_seconds(pid) - cpu
     with log.open("rb") as f:
         end = log.stat().st_size
         f.seek(old)
@@ -80,7 +81,7 @@ def scroll(bench, report, q, pid, log, duration):
         data = report.summarize(f, min(f.tell(), end), end)
     if not data["guest"] or data["guest"]["samples"] < duration // 2:
         raise RuntimeError("Missing frame samples. Use REIMS_VGPU_STATS=1 at launch.")
-    data.update(input_events=i, cores=round((bench.cpu_seconds(pid)-cpu)/elapsed, 3))
+    data.update(input_events=i, cores=round(cpu_used/elapsed, 3))
     return data
 
 
@@ -91,9 +92,12 @@ def run(bench, report, q, pid, tmp, options):
     launch = []
     for bundle in BUNDLES[:options.apps]:
         bench.home()
-        rpc("apps.terminate", {"bundle_id": bundle})
+        # On first launch the app might not be running. Record any failure
+        # so reopening a running app cannot look like a successful cold start.
+        stop = bench.rpc("apps.terminate", {"bundle_id": bundle})
         time.sleep(2)
         result = bench.launch(q, tmp, bundle, pid=pid)
+        result["terminate_error"] = isinstance(stop, dict) and "error" in stop
         launch.append(dict(app=bundle, **result))
         print(bundle, result, flush=True)
     bench.home()
@@ -115,6 +119,8 @@ def summary(rows):
         group = [r for r in rows if r["mode"] == mode]
         launch = [v for r in group for v in r["launch"]]
         metrics = {"rounds": len(group), "launches": len(launch)}
+        metrics["terminate_errors"] = sum(bool(v.get("terminate_error")) for v in launch)
+        metrics["scroll_cores"] = med([r["scroll"]["cores"] for r in group if "cores" in r["scroll"]])
         for k in ("appeared", "settled", "cpu_s"):
             values = [v[k] for v in launch if v[k] >= 0]
             metrics[k] = med(values)
@@ -136,6 +142,8 @@ def main():
     p.add_argument("--order", default="000", help="0 original scheduling, 1 larger L3 group")
     p.add_argument("--apps", type=int, choices=range(4), default=3)
     p.add_argument("--seconds", type=int, default=12)
+    p.add_argument("--warmup", action="store_true",
+                   help="Record a separate first round, excluded from the summary")
     opts = p.parse_args()
     if (not opts.order or set(opts.order) - set("01") or opts.seconds < 6 or opts.settle < 0
             or opts.out.suffix.lower() != ".json" or opts.out.exists()):
@@ -157,8 +165,15 @@ def main():
     rows = []
     print("Settling", opts.settle, "s", flush=True)
     time.sleep(opts.settle)
+    if session(opts.vm) != state:
+        raise RuntimeError("The phone session changed while settling.")
     with tempfile.TemporaryDirectory(dir=opts.out.parent) as folder:
         tmp = (Path(folder).resolve() / "sample.ppm").as_posix()
+        warmup = None
+        if opts.warmup:
+            print("Warm-up round", flush=True)
+            with affinity(pid, opts.order[0] == "1"):
+                warmup = run(bench, report, q, pid, tmp, opts)
         for arm in opts.order:
             print("Scheduling arm", arm, flush=True)
             with affinity(pid, arm == "1"):
@@ -166,7 +181,7 @@ def main():
                 result = run(bench, report, q, pid, tmp, opts)
             rows.append(dict(mode="large_l3" if arm == "1" else "original", **result))
             data = dict(order=opts.order, seconds=opts.seconds, settle=opts.settle,
-                        rows=rows, summary=summary(rows))
+                        warmup=warmup, rows=rows, summary=summary(rows))
             opts.out.write_text(json.dumps(data, indent=2)+"\n", encoding="utf-8")
     print(json.dumps(data["summary"], indent=2))
 

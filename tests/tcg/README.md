@@ -2,6 +2,24 @@
 
 [bench.py](bench.py) exercises the real AArch64 translator with a small, self-contained instruction stream. It needs Python 3.9+ and a trusted QEMU executable with its dependencies. The test uses a temporary guest RAM image, one vCPU, 64 MiB of RAM, a 64 MiB TCG cache, no guest disk or networking, and no Apple software. Each guest shuts down through PSCI. Each child has a 60-second timeout.
 
+## Measured results
+
+The [precise flags patch](../../native/precise-flags.patch) reduced the branch-heavy guards test from **12.305 to 10.157 ms** in one Windows x64 comparison. The candidate finished sooner in all eight pairs. The mixed workload took **34.235 to 35.345 ms**, a 3.2% regression, and finished sooner in only one pair. Keep this option experimental until a phone test establishes its effect on apps and scrolling.
+
+Each column compares the candidate to a fresh reference run using the same pair of executables. Values are percentage changes in median elapsed time. **Negative is faster.** The column links contain all warm samples and the SHA-256 of each tested executable.
+
+| Workload | [Both switches off](results/upstream.json) | [Precise flags](results/split.json) | [TLB index](results/index.json) | [Both switches on](results/combined.json) |
+| --- | ---: | ---: | ---: | ---: |
+| Guards | +0.1% | −17.5% | +0.4% | −17.4% |
+| Pointers | −0.5% | +0.9% | −0.3% | +1.0% |
+| Dispatch | −1.7% | +0.1% | −2.1% | +1.0% |
+| Polymorphic | −4.9% | +0.8% | +1.7% | +2.1% |
+| Mixed | +0.2% | +3.2% | −1.7% | +0.7% |
+
+Even the control with both switches disabled changed by as much as 4.9%. Host scheduling, code layout and compiler profile weights can affect these short tests. The TLB index experiment showed no consistent overall improvement. The mixed case deserves further testing before enabling any switch by default.
+
+The reference and candidate were built locally with MSYS2 CLANG64 from the [pinned QEMU source](https://github.com/atomsprout/qemu-vphone/tree/43f3f0a90adfe98c60248b378664a4117ceb8d24) for vphone-windows v0.5.43. The candidate includes the [native patches](../../native/README.md). No guest graphics workload ran here. The control compares the two different binaries with the same settings. All four comparisons used eight alternating process pairs, four warm samples per process and 4,194,304 loop iterations per sample. All 64 processes passed the five workload checksums, 112 memory checks and 676 condition and exception checks. These results cover this test host only.
+
 ## Run
 
 Run these examples from the repository root after extracting and verifying the pinned Windows runtime. Adjust the executable paths to match your local builds.
@@ -13,12 +31,15 @@ python -B tests/tcg/bench.py $release --profile short --rounds 2 --samples 2
 
 This quick comparison uses the Windows launcher's current CPU settings as its reference. The second arm disables forward branch chaining. The benchmark clears inherited QEMU and vphone tuning settings in the child environment. Checksums and exception checks are pass/fail gates. Timing varies across hosts.
 
-For a source comparison, build baseline and patched QEMU from the same source and toolchain with identical options. Set the paths to the two local builds below. With the switches off the candidate can serve as its own baseline, so the first path may point to the patched binary as well.
+For a source comparison, [build both executables](../../native/README.md#build-on-windows) from the same source and toolchain with identical options. Run from a shell that can find the matching dependency DLLs. Substitute the correct paths for your local builds. For a same-binary control you can point both arguments to the candidate.
 
 ```powershell
-$base = '.build/baseline/qemu-system-aarch64.exe'
-$candidate = '.build/candidate/qemu-system-aarch64.exe'
-python -B tests/tcg/bench.py $base --candidate-exe $candidate --profile combined --rounds 8 --samples 4 --passes 32768 --out .build/tcg-combined.json
+$base = '.build/pair/reference/qemu-system-aarch64.exe'
+$candidate = '.build/pair/candidate/qemu-system-aarch64.exe'
+foreach ($profile in 'upstream', 'split', 'index', 'combined') {
+    python -B tests/tcg/bench.py $base --candidate-exe $candidate --profile $profile --rounds 8 --samples 4 --passes 32768 --out ".build/tcg-$profile.json"
+    if ($LASTEXITCODE) { throw "Failed CPU comparison for $profile" }
+}
 ```
 
 Run `split` and `index` separately before attributing a change to either patch. The script checks that the candidate includes the requested Lite switch names. That check alone cannot prove the optimized code executed. In particular the indexed path needs host BMI2 support. JSON output preserves every timed sample, switch overrides and executable SHA-256 values without storing local paths. Keep the PC otherwise idle, avoid background builds and repeat runs before drawing conclusions.

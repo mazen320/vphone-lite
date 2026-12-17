@@ -26,6 +26,10 @@ namespace Lite {
             // The optional upstream flag-elision path loses NZCV on a reproduced fault.
             // Keep architecturally visible condition flags precise in every Lite session.
             env.Remove("VPHONE_FLAGS");
+            // Do not inherit an unselected native experiment from a development shell.
+            env.Remove("VPHONE_LITE_TLB_INDEX");
+            env.Remove("VPHONE_LITE_SPLIT_CC");
+            env.Remove("VPHONE_CREATION_CACHE");
             if(Branches) env["VPHONE_LITE_SPLIT_CC"]="1";
             if(Metadata) env["VPHONE_CREATION_CACHE"]="1024";
         }
