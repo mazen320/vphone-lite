@@ -173,8 +173,9 @@ namespace Lite {
                 cpu=LaunchChoice("CPU translator",new []{
                     "Original   ·   vphone-windows",
                     "Compact   ·   Saves memory",
-                    "Compact   ·   Test ARM branches"},(int)translator,10);
-                cpu.ToolTip="Compact uses smaller records for translated code. Both compact options are experimental.";
+                    "Compact   ·   Test ARM branches",
+                    "Compact   ·   Test call cache"},(int)translator,10);
+                cpu.ToolTip="Compact uses smaller records for translated code. The call cache also remembers recent branch destinations. All compact modes are experimental.";
                 cpu.IsEnabled=graphics!=2;
             } else Add(T("A smaller cache saves memory and can slow app switching.",13,Gray),7);
             var renderer=LaunchChoice("Graphics mode",new []{

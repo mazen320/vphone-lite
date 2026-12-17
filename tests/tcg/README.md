@@ -2,6 +2,29 @@
 
 [bench.py](bench.py) exercises the real AArch64 translator with a small, self-contained instruction stream. It needs Python 3.9+ and a trusted QEMU executable with its dependencies. The test uses a temporary guest RAM image, one vCPU, 64 MiB of RAM, a 64 MiB TCG cache, no guest disk or networking, and no Apple software. Each guest shuts down through PSCI. Each child has a 60-second timeout.
 
+## Per-CPU indirect call cache
+
+The [prototype](../../native/dispatch-cache.patch) adds a second lookup for indirect calls with changing destinations. We ran the same native binary with this feature disabled and enabled, with all other experimental switches off. In the result files `upstream` labels the **switch-off control in this binary**. The table shows percentage change in elapsed time, with negative values faster. Each cell also gives the number of faster pairs out of ten.
+
+| Workload | [64 MiB](results/dispatch-final-64.json) | [3072 MiB](results/dispatch-final-3072.json) |
+| --- | ---: | ---: |
+| Guards | +2.0% (4) | +0.2% (6) |
+| Pointers | −0.5% (6) | −28.1% (7) |
+| Dispatch | −21.9% (8) | −38.0% (8) |
+| Polymorphic | −70.1% (10) | −57.1% (10) |
+| Mixed | −32.8% (10) | −30.6% (7) |
+
+17 December 2026, Windows 11, Ryzen 9 9950X3D. The test process and children used the two hardware threads of one physical core on the large L3 group (mask `0x30`). Each process ran four warm samples of 1,048,576 iterations per workload. Host load varied. The pointer loop does not exercise changing call destinations. Its large variation in the second test is one reason to treat timing changes cautiously.
+
+In a separate [instrumented run](results/dispatch-counts.json) the same first 6,291,456 indirect branch events on each side had 2,324,443 and 10 host-address misses. Fills overlap misses. This test deliberately cycles through a small number of targets. It can exaggerate benefits in real iOS apps. The counter run includes instrumentation in generated code and is excluded from timings.
+
+```powershell
+python -B tests/tcg/bench.py $candidate --profile local-dispatch --rounds 10 --samples 4 --cache 64
+python -B tests/tcg/bench.py $candidate --profile local-dispatch --rounds 10 --samples 4 --cache 3072
+python -B tests/tcg/bench.py $candidate --profile local-dispatch --rounds 1 --samples 1 --ibc
+python -B tests/tcg/bench.py $candidate --profile local-dispatch --rounds 1 --samples 1 --cache 1
+```
+
 ## Translation record memory
 
 [arena.py](arena.py) runs a deterministic backward chain of 262,144 ARM additions on the virtual board. It verifies the final sum via the serial port, stops after completion, checks block counts and flushes with QMP, and queries Windows virtual memory allocation sizes for that child process. It rejects ambiguous reservations and checks the number of committed 256 KiB chunks against each expected record size. Run with 64-bit Windows Python and the two trusted builds. The second invocation needs more than 3 GiB of commit headroom.
@@ -84,9 +107,10 @@ Each process runs one discarded warm-up followed by the requested timed samples.
 
 ## Correctness gates
 
-After timing, every process checks 112 memory results, 192 results after code changes and 676 condition and exception results.
+After timing, every process checks 112 memory results, 192 direct and 288 indirect results after code changes, and 676 condition and exception results.
 
 - The guest rewrites an aligned ADD instruction 32 times, cleans the data cache, invalidates the instruction cache and executes the required barriers. Each version runs three times from each of two paths, a call from a different page and a backward jump from the same page. The host checks every result to catch stale links.
+- A single indirect call rotates between a stable target, a rewritten instruction and another function 4 MiB away. The last two have matching hash indices and different results. With `--cache 1` the test walks a chain of 16,384 distinct blocks between rewrites to put pressure on the 1 MiB cache. These tests run on one vCPU. They leave concurrent invalidation and partial recycling to separate tests.
 
 - The memory cases cross 16 KiB boundaries with unaligned byte, word and paired operations. Surrounding bytes must survive a paired store. Two virtual addresses 4 GiB apart map to distinct physical RAM with identical low address bits. Alternating reads must return the correct value even when the TLB indices collide.
 - The condition matrix compares branch choice and the full NZCV register for 32-bit and 64-bit CMP and ANDS, register and immediate operands, six input pairs, and all fourteen conditional branch codes. High input bits are deliberately nonzero for W-register operations.

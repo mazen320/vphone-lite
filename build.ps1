@@ -22,7 +22,7 @@ if ($NativeEngine) {
     $exe = (Resolve-Path -LiteralPath $NativeEngine).Path
     if ((Get-Item -LiteralPath $exe).Name -ne 'qemu-system-aarch64.exe') { throw 'Expected a trusted native QEMU build.' }
     $content = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe))
-    foreach ($key in 'VPHONE_LITE_SPLIT_CC','VPHONE_LITE_TLB_INDEX','VPHONE_CREATION_CACHE','TB record stride') {
+    foreach ($key in 'VPHONE_LITE_SPLIT_CC','VPHONE_LITE_TLB_INDEX','VPHONE_LITE_DISPATCH','VPHONE_CREATION_CACHE','TB record stride') {
         if (-not $content.Contains($key)) { throw "Native build is missing $key" }
     }
     $content = $null

@@ -48,6 +48,7 @@ build_one() {
 build_one reference
 git -C "$cpu" apply "$lite/native/precise-flags.patch" "$lite/native/tlb-index.patch"
 git -C "$cpu" apply "$lite/native/compact-tb.patch"
+git -C "$cpu" apply "$lite/native/dispatch-cache.patch"
 git -C "$gpu" apply "$lite/native/creation-cache.patch"
 build_one candidate
 python -B "$lite/tests/tcg/arena.py" reference/qemu-system-aarch64.exe \
@@ -56,4 +57,8 @@ python -B "$lite/tests/tcg/bench.py" reference/qemu-system-aarch64.exe \
     --candidate-exe candidate/qemu-system-aarch64.exe --profile combined --rounds 2 --samples 2
 python -B "$lite/tests/tcg/bench.py" reference/qemu-system-aarch64.exe \
     --candidate-exe candidate/qemu-system-aarch64.exe --cache 3072 --rounds 1 --samples 1
+for cache in 1 64 3072; do
+    python -B "$lite/tests/tcg/bench.py" candidate/qemu-system-aarch64.exe \
+        --cache "$cache" --profile local-dispatch --rounds 1 --samples 1
+done
 sha256sum reference/*.exe candidate/*.exe

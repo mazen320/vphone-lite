@@ -8,17 +8,19 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace Lite {
-    internal enum Translator { Original, Compact, CompactBranches }
+    internal enum Translator { Original, Compact, CompactBranches, CompactDispatch }
 
     internal sealed class LaunchSettings {
-        internal readonly bool Safe, Reuse, Stats, Branches, Metadata, LocalCpu, Native;
+        internal readonly bool Safe, Reuse, Stats, Branches, Dispatch, Metadata, LocalCpu, Native;
         internal LaunchSettings(int graphics, bool stats, Translator translator=Translator.Original,
                                 bool nativeBuild=false, bool localCpu=false) {
             Safe=graphics==2;
             Reuse=graphics==1;
             Stats=stats;
-            Native=nativeBuild && !Safe && (translator==Translator.Compact || translator==Translator.CompactBranches);
+            Native=nativeBuild && !Safe && (translator==Translator.Compact || translator==Translator.CompactBranches ||
+                                            translator==Translator.CompactDispatch);
             Branches=Native && translator==Translator.CompactBranches;
+            Dispatch=Native && translator==Translator.CompactDispatch;
             Metadata=Native && Reuse;
             LocalCpu=localCpu && !Safe;
         }
@@ -34,8 +36,10 @@ namespace Lite {
             // Do not inherit an unselected native experiment from a development shell.
             env.Remove("VPHONE_LITE_TLB_INDEX");
             env.Remove("VPHONE_LITE_SPLIT_CC");
+            env.Remove("VPHONE_LITE_DISPATCH");
             env.Remove("VPHONE_CREATION_CACHE");
             if(Branches) env["VPHONE_LITE_SPLIT_CC"]="1";
+            if(Dispatch) env["VPHONE_LITE_DISPATCH"]="1";
             if(Metadata) env["VPHONE_CREATION_CACHE"]="1024";
         }
     }

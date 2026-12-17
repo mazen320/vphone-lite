@@ -5,6 +5,7 @@ The default Lite package keeps the verified upstream executable. This directory 
 | Patch | Switch in the candidate process | What changes |
 | --- | --- | --- |
 | [Compact translation records](compact-tb.patch) | Select **Compact** in a native build | Pass a jump destination directly to the x64 patcher. The 64-byte aligned storage per translated block drops from 320 to 256 bytes. |
+| [Indirect call cache](dispatch-cache.patch) | `VPHONE_LITE_DISPATCH=1` | After a single-target cache mismatch, check a small per-CPU table for a previously verified destination. |
 | [Precise flags](precise-flags.patch) | `VPHONE_LITE_SPLIT_CC=1` | Compare unchanged register operands directly for eligible forward conditional exits. Recompute the architecturally visible NZCV flags on both edges. Ordinary TCG liveness can then eliminate overwritten writes without discarding fault state. |
 | [TLB index](tlb-index.patch) | `VPHONE_LITE_TLB_INDEX=1` | On x64 hosts with BMI2, use a rotate and masked 32-bit index. This keeps the dynamic mask, complete address tag comparison and slow path. Experimental benchmark only. |
 | [Shader metadata](creation-cache.patch) | `VPHONE_CREATION_CACHE=1024` | Retain up to 1,024 small records in each of two shader metadata caches on Windows. The larger reflection cache keeps the stock limit. |
@@ -21,6 +22,12 @@ On the pinned native x64 backend, direct jumps store their destination in a disp
 
 The separate Windows record area grows in 256 KiB steps. Its reservation and the executable cache capacity stay unchanged. This can reduce memory pressure on large workloads. The [controlled tests](../tests/tcg/README.md#translation-record-memory) also measured timing regressions, so the original translator remains the default.
 
+### Calls with changing destinations
+
+**Compact · Test call cache** asks each virtual CPU to remember 256 recent branch targets in a 2 KiB table. This is experimental. A hit on the original shared slot skips the second lookup. On a mismatch, the extra lookup can avoid a call to the slower helper when a site alternates between targets. The table stores validated single-page blocks. The generated code still checks the executable TLB mapping, full host address, invalidation bit and translation keys. A full flush or partial recycle clears each CPU's table before block memory is reused. Ordinary code invalidation prevents a stale block from matching.
+
+The extra generated instructions cost space even on sites that rarely change destination. Test the same native executable with **Compact · Saves memory** and **Compact · Test call cache** while keeping graphics and CPU placement fixed. Both modes leave the experimental ARM branch rewrite off. See [the CPU tests](../tests/tcg/README.md) for the differences between synthetic and phone workloads.
+
 ## Build on Windows
 
 Use an isolated development machine. Allow several GB of scratch space. Install the [upstream prerequisites](https://github.com/atomsprout/vphone-windows/blob/v0.5.50/docs/build.md) including the dated Rust nightly with the Windows gnullvm target. The exact CLANG64 package list is in [native.yml](../.github/workflows/native.yml), including libpng, libjpeg-turbo and SDL2_image. Run inside MSYS2 CLANG64 from the repository root.
@@ -30,7 +37,7 @@ bash native/build-pair.sh .build/pair
 llvm-objcopy --strip-debug .build/pair/candidate/qemu-system-aarch64.exe .build/qemu-system-aarch64.exe
 ```
 
-Use a fresh output directory. The script verifies the release and all three submodule commits, builds the reference, applies the four patches to the scratch tree, builds the candidate and runs deterministic ARM64 checks. Both configurations omit the developer-only symlink tree to avoid requiring administrator privileges. Changed functions can lose their upstream profile weights. Include a control run with all switches disabled. Timings on shared CI runners are diagnostics only.
+Use a fresh output directory. The script verifies the release and all three submodule commits, builds the reference, applies the five patches to the scratch tree, builds the candidate and runs deterministic ARM64 checks. Both configurations omit the developer-only symlink tree to avoid requiring administrator privileges. Changed functions can lose their upstream profile weights. Include a control run with all switches disabled. Timings on shared CI runners are diagnostics only.
 
 To package a **local** native preview, use Windows PowerShell from the same repository. Supply only a binary compiled from sources you trust. A digest prevents accidentally substituting another binary after packaging. It does not authenticate the compiler or code.
 

@@ -1,0 +1,137 @@
+diff --git a/accel/tcg/tb-jmp-cache.h b/accel/tcg/tb-jmp-cache.h
+--- a/accel/tcg/tb-jmp-cache.h
++++ b/accel/tcg/tb-jmp-cache.h
+@@ -92,6 +92,13 @@
+     uint64_t stamp;
+ } VphoneRasEntry;
+ 
++/*
++ * Optional A64 indirect-branch second probe. Set once by the target before
++ * the first CPUJumpCache is allocated. No host pointers survive a TB flush.
++ */
++#define LITE_DISPATCH_SLOTS 256
++extern bool lite_dispatch_enabled;
++
+ typedef struct CPUJumpCache {
+     struct rcu_head rcu;
+     uint32_t gen;
+@@ -131,6 +138,8 @@
+         uint32_t gen;
+         uint32_t bgen;
+     } array[TB_JMP_CACHE_SIZE];
++    /* Optional trailing 2 KiB on x64. Keep all existing offsets unchanged. */
++    TranslationBlock *lite_dispatch[];
+ } CPUJumpCache;
+ 
+ /* A mapping of @jc's CPU may have changed: no return-stack entry is good. */
+diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -534,6 +534,8 @@
+     qemu_log_mask(LOG_GUEST_ERROR, "%s\n", line->str);
+ }
+ 
++bool lite_dispatch_enabled;
++
+ static __thread uint32_t vphone_ibc_other;
+ static uint32_t vphone_ibc_replace_n;
+ 
+@@ -588,6 +590,17 @@
+         t->cs_base != cs_base || t->flags != flags || t->cflags != cflags ||
+         !t->vphone_host) {
+         return tc_ptr;
++    }
++    /*
++     * Remember a verified single-page TB locally even when the shared
++     * site's replacement policy below keeps its old target. Hits still
++     * require the executable TLB mapping and the complete set of TB keys.
++     */
++    if (lite_dispatch_enabled) {
++        uintptr_t host = t->vphone_host;
++        unsigned index = ((host >> 2) ^ (host >> 14)) & (LITE_DISPATCH_SLOTS - 1);
++
++        qatomic_set(&jc->lite_dispatch[index], t);
+     }
+     /*
+      * Another valid target than the cached one: a polymorphic site (such as
+@@ -1372,7 +1385,10 @@
+         tcg_target_initialized = true;
+     }
+ 
+-    cpu->tb_jmp_cache = g_new0(CPUJumpCache, 1);
++    size_t extra = lite_dispatch_enabled ?
++                   LITE_DISPATCH_SLOTS * sizeof(TranslationBlock *) : 0;
++
++    cpu->tb_jmp_cache = g_malloc0(sizeof(CPUJumpCache) + extra);
+     /* generation 0 is never current (tb-jmp-cache.h) */
+     cpu->tb_jmp_cache->gen = cpu->tb_jmp_cache->last_gen = 1;
+     tlb_init(cpu);
+diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
+--- a/accel/tcg/translate-all.c
++++ b/accel/tcg/translate-all.c
+@@ -714,6 +714,13 @@
+     }
+ 
+     tb_jmp_cache_ras_stale(jc);
++    /* Full flush and partial recycling both visit every CPU here before
++     * reusing any TB memory. Other CPUs can also clear entries in parallel. */
++    if (lite_dispatch_enabled) {
++        for (int i = 0; i < LITE_DISPATCH_SLOTS; i++) {
++            qatomic_set(&jc->lite_dispatch[i], NULL);
++        }
++    }
+     for (int i = 0; i < TB_JMP_CACHE_SIZE; i++) {
+         qatomic_set(&jc->array[i].tb, NULL);
+     }
+diff --git a/target/arm/tcg/translate-a64.c b/target/arm/tcg/translate-a64.c
+--- a/target/arm/tcg/translate-a64.c
++++ b/target/arm/tcg/translate-a64.c
+@@ -86,6 +86,12 @@
+     int i;
+ 
+     lite_split_enabled = split && !strcmp(split, "1");
++#ifdef VPHONE_LITE_COMPACT_TB
++    /* Native Windows x64 only. This runs once before vCPU allocation. */
++    const char *dispatch = getenv("VPHONE_LITE_DISPATCH");
++
++    lite_dispatch_enabled = dispatch && !strcmp(dispatch, "1");
++#endif
+ 
+     cpu_pc = tcg_global_mem_new_i64(tcg_env,
+                                     offsetof(CPUARMState, pc),
+@@ -1147,7 +1153,34 @@
+     tcg_gen_ld_i64(t, entry, offsetof(CPUTLBEntry, addend));
+     tcg_gen_add_i64(t, t, cpu_pc);
+     tcg_gen_ld_i64(t2, rtb, offsetof(TranslationBlock, vphone_host));
+-    tcg_gen_brcond_i64(TCG_COND_NE, t, t2, miss);
++    if (lite_dispatch_enabled) {
++        /*
++         * A changing branch destination can miss the shared slot on every
++         * call. Probe the vCPU's own table only for a different host address.
++         * Match the hash in helper_vphone_ibc_miss, mixing instruction and
++         * page bits so functions at the same page offset need not collide.
++         */
++        TCGLabel *check_keys = gen_new_label();
++        TCGv_i64 index = tcg_temp_new_i64();
++        TCGv_ptr jc;
++
++        tcg_gen_brcond_i64(TCG_COND_EQ, t, t2, check_keys);
++        jc = vphone_gen_jc();
++        tcg_gen_shri_i64(index, t, 2);
++        tcg_gen_shri_i64(t2, t, 14);
++        tcg_gen_xor_i64(index, index, t2);
++        tcg_gen_andi_i64(index, index, LITE_DISPATCH_SLOTS - 1);
++        tcg_gen_muli_i64(index, index, sizeof(TranslationBlock *));
++        tcg_gen_trunc_i64_ptr(entry, index);
++        tcg_gen_add_ptr(entry, entry, jc);
++        tcg_gen_ld_ptr(rtb, entry, VPHONE_JC(lite_dispatch));
++        tcg_gen_brcondi_ptr(TCG_COND_EQ, rtb, 0, miss);
++        tcg_gen_ld_i64(t2, rtb, offsetof(TranslationBlock, vphone_host));
++        tcg_gen_brcond_i64(TCG_COND_NE, t, t2, miss);
++        gen_set_label(check_keys);
++    } else {
++        tcg_gen_brcond_i64(TCG_COND_NE, t, t2, miss);
++    }
+     /* cflags first: CF_INVALID makes it differ */
+     tcg_gen_ld_i32(w, rtb, offsetof(TranslationBlock, cflags));
+     tcg_gen_brcondi_i32(TCG_COND_NE, w, cflags, miss);

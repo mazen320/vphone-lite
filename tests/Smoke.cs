@@ -112,14 +112,23 @@ namespace Lite {
                 Expect(!new LaunchSettings(2,true,Translator.Compact,true,true).LocalCpu &&
                     new LaunchSettings(0,false,Translator.Original,false,true).LocalCpu,"Safe mode restores Windows scheduling");
                 start.EnvironmentVariables["VPHONE_LITE_TLB_INDEX"]="1";
+                start.EnvironmentVariables["VPHONE_LITE_DISPATCH"]="1";
                 var compact=new LaunchSettings(0,false,Translator.Compact,true);
                 compact.Apply(start);
                 Expect(compact.Native && !compact.Metadata && !compact.Branches &&
+                    !start.EnvironmentVariables.ContainsKey("VPHONE_LITE_DISPATCH") &&
                     !start.EnvironmentVariables.ContainsKey("VPHONE_LITE_SPLIT_CC") &&
                     !start.EnvironmentVariables.ContainsKey("VPHONE_CREATION_CACHE"),"Compact engine isolation");
                 new LaunchSettings(1,false,Translator.Compact,true).Apply(start);
                 Expect(!start.EnvironmentVariables.ContainsKey("VPHONE_LITE_TLB_INDEX") &&
                     !start.EnvironmentVariables.ContainsKey("VPHONE_LITE_SPLIT_CC"),"Unselected experiments leaked into graphics comparison");
+                var calls=new LaunchSettings(0,false,Translator.CompactDispatch,true);
+                calls.Apply(start);
+                Expect(calls.Native && calls.Dispatch && !calls.Metadata && !calls.Branches &&
+                    start.EnvironmentVariables["VPHONE_LITE_DISPATCH"]=="1" &&
+                    !start.EnvironmentVariables.ContainsKey("VPHONE_CREATION_CACHE"),"Call cache isolation");
+                new LaunchSettings(2,false,Translator.CompactDispatch,true).Apply(start);
+                Expect(!start.EnvironmentVariables.ContainsKey("VPHONE_LITE_DISPATCH"),"Safe mode retained call cache");
                 if(rt.HasNative) {
                     Expect(File.Exists(rt.NativePath()),"Native checksum");
                     var altered=new Runtime(root,root);
@@ -177,6 +186,8 @@ namespace Lite {
                     var scroll=(ScrollViewer)l.Win.FindName("Scroll");
                     Expect(scroll.ScrollableHeight<1,"Launch button below the fold");
                     Render(l,"launch-compact-narrow",710,475);
+                    cpu.SelectedIndex=3;
+                    Expect(cpu.SelectedIndex==3,"Missing call cache experiment");
                     graphics.SelectedIndex=2;
                     Expect(!cpu.IsEnabled && cpu.SelectedIndex==0,"Safe mode left custom translator active");
                     graphics.SelectedIndex=0;
