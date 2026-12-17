@@ -55,6 +55,14 @@ class WatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "installer"):
             self.run_check()
 
+    def test_incomplete_upload(self):
+        self.asset["size"] -= 1
+        with self.assertRaisesRegex(ValueError, "installer"):
+            self.run_check()
+        self.asset.update(size=u.SIZE, state="open")
+        with self.assertRaisesRegex(ValueError, "installer"):
+            self.run_check()
+
     def test_distinct_source_alerts(self):
         self.data[f"{u.PROJECT}/commits?per_page=1"] = [{"sha": "1" * 40}]
         self.data[f"{u.PROJECT}/git/trees/{'1' * 40}"] = self.root

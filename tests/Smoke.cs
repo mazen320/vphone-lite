@@ -111,6 +111,8 @@ namespace Lite {
                 string phases="PROGRESS old\nSTEP 5/6 New\n\x1b[1;34m==>\x1b[0m ▶ restore\nsome unrelated line\n";
                 Expect(Launcher.SetupDetail(phases).StartsWith("Restoring iOS"),"Linux restore progress");
                 Expect(Launcher.SetupDetail(phases+"STEP 6/6 Copy\nPROGRESS Copying\n")=="Copying","Maker step changed");
+                Expect(Launcher.SetupDetail("Sealing System Volume (77)\r\n").StartsWith("Sealing"),"Volume progress");
+                Expect(Launcher.SetupDetail("Restoring image (13)\nWARN restore attempt 1 of 3 failed\n").Contains("2 of 3"),"Restore retry");
                 Expect(Launcher.SetupDetail("unknown\n")==null,"Skip unrelated log output");
                 Expect(!rt.Installed,"unexpected existing runtime");
                 File.WriteAllText(Path.Combine(root,"bad.bin"),"bad");
@@ -123,7 +125,7 @@ namespace Lite {
                     var files=Directory.GetFiles(rt.Home,"*",SearchOption.AllDirectories);
                     long size=files.Sum(file=>new FileInfo(file).Length);
                     Console.WriteLine("Verified {0} files / {1} bytes",files.Length,size);
-                    Expect(files.Length==195 && size==180627621,"Unexpected runtime size");
+                    Expect(files.Length==195 && size==180628714,"Unexpected runtime size");
                     if(args.Length==3 && args[2]=="--launch-check") LaunchCheck(rt);
                     File.AppendAllText(Path.Combine(rt.Home,"vphone.ps1")," ");
                     bool rejected=false;

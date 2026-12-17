@@ -2,7 +2,7 @@
 
 Use a **dedicated, backed-up test phone**. This developer test sends guest input and terminates and opens Settings, Calendar and Notes. Finish setup first, save any work and leave the phone alone until the comparison finishes. The launcher ZIP does not run the test automatically.
 
-1. Use a clean [vphone-windows v0.5.43 checkout](https://github.com/atomsprout/vphone-windows/tree/v0.5.43) for the measurement helpers. The script verifies the two Python files against that version.
+1. Use a clean [vphone-windows v0.5.50 checkout](https://github.com/atomsprout/vphone-windows/tree/v0.5.50) for the measurement helpers. The script verifies the two Python files against that version.
 2. Start the test phone with **Show frame rates in this launcher**, or set `REIMS_VGPU_STATS=1` in the process that starts it. Keep the phone window visible and its size constant. Keep other programs, driver settings, power mode and temperature comparable. Wait for first-boot setup to finish.
 3. Run the commands below in PowerShell from the Lite repository root. Use your own checkout and test phone paths. Use a new JSON path per run. Allow several minutes.
 

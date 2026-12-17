@@ -33,8 +33,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $sample = Join-Path $env:RUNNER_TEMP runtime.dat
-          curl.exe --fail --silent --show-error --location --retry 3 https://github.com/atomsprout/vphone-windows/releases/download/v0.5.43/vphone-windows-0.5.43-setup.exe --output $sample
-          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $sample).Hash -ne 'dc6c5340f27a72384820f8b55e79eabdeb1c2c66b4d3e6876924058861bcc363') { throw 'Release hash mismatch' }
+          curl.exe --fail --silent --show-error --location --retry 3 https://github.com/atomsprout/vphone-windows/releases/download/v0.5.50/vphone-windows-0.5.50-setup.exe --output $sample
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $sample).Hash -ne '33baf504453d89bdc8e7b70e317cbb9d088cf26ee1bb2e2b9055ea10b16f6c66') { throw 'Release hash mismatch' }
           Expand-Archive dist/vphone-lite-windows-x64.zip .build/package
           & .\.build\Smoke.exe (Resolve-Path .build/package).Path $sample --launch-check
           if ($LASTEXITCODE) { throw 'Runtime integration failed' }

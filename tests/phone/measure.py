@@ -24,7 +24,7 @@ BUNDLES = ("com.apple.Preferences", "com.apple.mobilecal", "com.apple.mobilenote
 
 def module(name, path, digest=None):
     if digest and hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest() != digest:
-        raise RuntimeError(f"Unexpected revision of {name}. Use the v0.5.43 checkout.")
+        raise RuntimeError(f"Unexpected revision of {name}. Use the v0.5.50 checkout.")
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod

@@ -1,4 +1,4 @@
-//! Offline extraction and integrity checks for vphone-windows v0.5.43 only.
+//! Offline extraction and integrity checks for vphone-windows v0.5.50 only.
 #![forbid(unsafe_code)]
 
 mod compact;
@@ -13,10 +13,10 @@ use std::{
     process::ExitCode,
 };
 
-const INSTALLER_SHA: &str = "dc6c5340f27a72384820f8b55e79eabdeb1c2c66b4d3e6876924058861bcc363";
-const INSTALLER_BYTES: usize = 82_208_308;
+const INSTALLER_SHA: &str = "33baf504453d89bdc8e7b70e317cbb9d088cf26ee1bb2e2b9055ea10b16f6c66";
+const INSTALLER_BYTES: usize = 82_198_095;
 const NSIS_STREAM: usize = 338_432 + 28 + 5; // PE stub + NSIS first header + LZMA properties
-const STREAM_SIZE: u64 = 478_597_639;
+const STREAM_SIZE: u64 = 478_598_731;
 
 fn check(ok: bool, message: &str) -> io::Result<()> {
     if ok {
@@ -112,7 +112,7 @@ fn installer(path: &Path) -> io::Result<Vec<u8>> {
     let info = file.metadata()?;
     check(
         info.is_file() && info.len() == INSTALLER_BYTES as u64,
-        "Expected the 82,208,308-byte vphone-windows v0.5.43 installer",
+        "Expected the 82,198,095-byte vphone-windows v0.5.50 installer",
     )?;
     // Decode this same bounded buffer after hashing to avoid a file swap
     // between the verification and extraction passes.
@@ -120,13 +120,13 @@ fn installer(path: &Path) -> io::Result<Vec<u8>> {
     file.read_exact(&mut bytes)?;
     check(
         digest(Sha256::new_with_prefix(&bytes)) == INSTALLER_SHA,
-        "Installer SHA-256 mismatch. Expected vphone-windows v0.5.43",
+        "Installer SHA-256 mismatch. Expected vphone-windows v0.5.50",
     )?;
     Ok(bytes)
 }
 
 fn unpack(source: &Path, root: &Path) -> io::Result<()> {
-    println!("Checking v0.5.43 installer SHA-256");
+    println!("Checking v0.5.50 installer SHA-256");
     let bytes = installer(source)?;
     empty_dir(root)?;
     let entries = manifest();
@@ -277,7 +277,7 @@ mod tests {
         assert_eq!(paths.len(), 195);
         assert_eq!(
             entries.iter().map(Entry::runtime_size).sum::<usize>(),
-            180_627_621
+            180_628_714
         );
         let exe = entries.iter().find(|e| e.name == compact::NAME).unwrap();
         assert_eq!(
@@ -303,6 +303,6 @@ mod tests {
             count += 1;
         }
         assert_eq!(count, 185);
-        assert_eq!(position, 478_296_395);
+        assert_eq!(position, 478_297_488);
     }
 }

@@ -15,8 +15,8 @@ cd "$work"
 work=$(pwd -P)
 export CARGO_BUILD_JOBS="$jobs" RUSTUP_TOOLCHAIN=nightly-2026-11-03
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false
-git clone --branch v0.5.43 --depth 1 https://github.com/atomsprout/vphone-windows.git source
-[[ "$(git -C source rev-parse HEAD)" == e8cbb15131248cf66d37ee4b2af02e9cf3a8215d ]]
+git clone --branch v0.5.50 --depth 1 https://github.com/atomsprout/vphone-windows.git source
+[[ "$(git -C source rev-parse HEAD)" == 0905ed4b435dbcb00bec845632316d46ff37d76c ]]
 git -C source submodule update --init --depth 1
 cpu="$work/out/sources/qemu-vphone"
 gpu="$work/source/external/metal2vulkan"

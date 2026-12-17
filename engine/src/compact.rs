@@ -1,4 +1,4 @@
-//! Reproduce llvm-objcopy --strip-debug for one SHA-pinned v0.5.43 image.
+//! Reproduce llvm-objcopy --strip-debug for one SHA-pinned v0.5.50 image.
 //! The layout is fixed. There is deliberately no general PE rewriting API.
 use crate::{check, digest};
 use sha2::{Digest, Sha256};

@@ -6,10 +6,10 @@ The desktop app starts `New-Phone.ps1` with Windows PowerShell 5.1. Keep `Compac
 
 ## Launch contract
 
-Supply separate absolute local paths and the verified vphone-windows 0.5.43 runtime. Run this command only when you want to install a WSL builder and create a phone locally.
+Supply separate absolute local paths and the verified vphone-windows 0.5.50 runtime. Run this command only when you want to install a WSL builder and create a phone locally.
 
 ```powershell
-powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\maker\New-Phone.ps1 -Runtime "D:\Lite\runtime-0.5.43" -Destination "D:\Phones\My phone" -Log "D:\Lite\make.log" -Device "iPhone17,3" -WslFolder "D:\Phones\vphone-lite-wsl"
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\maker\New-Phone.ps1 -Runtime "D:\Lite\runtime-0.5.50" -Destination "D:\Phones\My phone" -Log "D:\Lite\make.log" -Device "iPhone17,3" -WslFolder "D:\Phones\vphone-lite-wsl"
 ```
 
 - The optional `-WslFolder` defaults to `vphone-lite-wsl` beside the phone folder. Keep that same builder path on subsequent runs, including when changing the destination. It must point to a new empty location or the builder created by this app.

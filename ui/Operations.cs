@@ -52,6 +52,12 @@ namespace Lite {
                     case "==> ▶ patch":detail="Preparing iOS for the virtual hardware…";break;
                     case "==> ▶ restore":detail="Restoring iOS to the virtual phone. This can take a while.";break;
                     case "==> ▶ cfw":detail="Finishing the phone installation…";break;
+                    case "Restoring image (13)":detail="Copying the iOS system image…";break;
+                    case "Verifying restore (14)":detail="Checking the restored system…";break;
+                    case "Sending SystemImageCanonicalMetadata now...":detail="Preparing the system file checks…";break;
+                    case "Sealing System Volume (77)":detail="Sealing the iOS system volume. This can take over 20 minutes.";break;
+                    case "WARN restore attempt 1 of 3 failed":detail="Retrying the restore (2 of 3) with the downloaded firmware…";break;
+                    case "WARN restore attempt 2 of 3 failed":detail="Retrying the restore (3 of 3) with the downloaded firmware…";break;
                 }
             }
             return detail;

@@ -9,16 +9,16 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = "vphone-windows"
-VERSION = "0.5.43"
-RELEASE = "e8cbb15131248cf66d37ee4b2af02e9cf3a8215d"
-SIZE = 82_208_308
-DIGEST = "dc6c5340f27a72384820f8b55e79eabdeb1c2c66b4d3e6876924058861bcc363"
+VERSION = "0.5.50"
+RELEASE = "0905ed4b435dbcb00bec845632316d46ff37d76c"
+SIZE = 82_198_095
+DIGEST = "33baf504453d89bdc8e7b70e317cbb9d088cf26ee1bb2e2b9055ea10b16f6c66"
 ASSET = f"vphone-windows-{VERSION}-setup.exe"
 SITE = "https://github.com/atomsprout"
 URL = f"{SITE}/{PROJECT}/releases/download/v{VERSION}/{ASSET}"
 
 # Reviewed source may be ahead of the binary. Advancing these never updates Lite.
-HEAD = "454d530e424f63e7b1a5f696bed1211021628eb1"
+HEAD = "0905ed4b435dbcb00bec845632316d46ff37d76c"
 MODULES = {
     "qemu-vphone": "43f3f0a90adfe98c60248b378664a4117ceb8d24",
     "reims-vgpu": "7364ce66cae9936b04e673a6d797277426669a59",

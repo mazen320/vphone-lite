@@ -2,7 +2,7 @@
 
 ## Automated checks
 
-Run `.\build.ps1 -Test` in Windows PowerShell on an x64 development PC. For the real extractor test add `-Installer` and the path to the pinned v0.5.43 installer. The local test treats the installer as data. It never creates a WSL distribution.
+Run `.\build.ps1 -Test` in Windows PowerShell on an x64 development PC. For the real extractor test add `-Installer` and the path to the pinned v0.5.50 installer. The local test treats the installer as data. It never creates a WSL distribution.
 
 | Area | Evidence | Remaining uncertainty |
 | --- | --- | --- |

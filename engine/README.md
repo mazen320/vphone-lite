@@ -1,6 +1,6 @@
 # Offline runtime extractor
 
-The engine accepts one exact [vphone-windows v0.5.43 installer](https://github.com/atomsprout/vphone-windows/releases/tag/v0.5.43).
+The engine accepts one exact [vphone-windows v0.5.50 installer](https://github.com/atomsprout/vphone-windows/releases/tag/v0.5.50).
 It reads the installer as data. It makes no network requests and runs no installer or extracted program.
 
 ## Build and test
@@ -16,7 +16,7 @@ cargo test --locked --release
 For the full end-to-end test, point the environment variable to an already downloaded installer.
 
 ```powershell
-$env:VPHONE_TEST_INSTALLER = (Resolve-Path '.\vphone-windows-0.5.43-setup.exe').Path
+$env:VPHONE_TEST_INSTALLER = (Resolve-Path '.\vphone-windows-0.5.50-setup.exe').Path
 cargo test --locked --release -- --include-ignored
 ```
 
@@ -25,21 +25,21 @@ The test extracts into a temporary directory under the Cargo build output, verif
 ## Commands
 
 ```powershell
-.\target\release\lite-engine.exe unpack .\vphone-windows-0.5.43-setup.exe .\runtime-new
+.\target\release\lite-engine.exe unpack .\vphone-windows-0.5.50-setup.exe .\runtime-new
 .\target\release\lite-engine.exe verify .\runtime-new
 ```
 
 Use a trusted, private location. The destination can be absent or empty. A failed extract can leave a partial directory. Only publish the directory to the launcher after a zero exit status. Progress goes to stdout and errors to stderr.
 
-The installer must be 82,208,308 bytes with SHA-256
-`dc6c5340f27a72384820f8b55e79eabdeb1c2c66b4d3e6876924058861bcc363`.
+The installer must be 82,198,095 bytes with SHA-256
+`33baf504453d89bdc8e7b70e317cbb9d088cf26ee1bb2e2b9055ea10b16f6c66`.
 This pin checks for the expected release bytes. It does not certify the publisher or the behavior of the upstream software.
 
 The engine hashes the complete input buffer before decoding that same buffer. It streams the NSIS payload through a 64 MiB LZMA dictionary. The largest extra record buffer is the 22,942,208-byte COFF table. Each output path comes from the compiled manifest. Its 195 filenames map to 185 distinct NSIS records. The temporary installer resources and generated uninstaller are excluded.
 
 The compact emulator retains the eight loaded sections and symbol names. The engine discards seven DWARF sections, updates the four affected PE header fields, removes the unused section names from the COFF string table and adjusts its name offsets. The result must exactly match the SHA-256 of the independent LLVM reference below. Removing line-level information limits debugging with that copy. Keep the original installer for access to the matching upstream image.
 
-The resulting application files total **180,627,621 bytes** before filesystem overhead. This conversion does not shrink the original download or an iOS image. The engine verifies the entire runtime tree after unpacking. The standalone verification command also rejects missing or additional files, links and Windows reparse points in the tree. Store user content, logs and supplementary tools outside it.
+The resulting application files total **180,628,714 bytes** before filesystem overhead. This conversion does not shrink the original download or an iOS image. The engine verifies the entire runtime tree after unpacking. The standalone verification command also rejects missing or additional files, links and Windows reparse points in the tree. Store user content, logs and supplementary tools outside it.
 
 ## Reproduce the manifest
 

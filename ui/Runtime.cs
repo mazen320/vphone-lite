@@ -35,10 +35,10 @@ namespace Lite {
         }
     }
     internal sealed class Runtime {
-        internal const string Version = "0.5.43";
-        internal const string Source = "https://github.com/atomsprout/vphone-windows/releases/download/v0.5.43/vphone-windows-0.5.43-setup.exe";
-        internal const long Bytes = 82208308;
-        const string Digest = "dc6c5340f27a72384820f8b55e79eabdeb1c2c66b4d3e6876924058861bcc363";
+        internal const string Version = "0.5.50";
+        internal const string Source = "https://github.com/atomsprout/vphone-windows/releases/download/v0.5.50/vphone-windows-0.5.50-setup.exe";
+        internal const long Bytes = 82198095;
+        const string Digest = "33baf504453d89bdc8e7b70e317cbb9d088cf26ee1bb2e2b9055ea10b16f6c66";
         internal readonly string Root, Home, App;
         internal string Log { get { return Path.Combine(Root,"make.log"); } }
         internal string Engine { get { return Path.Combine(App,"lite-engine.exe"); } }

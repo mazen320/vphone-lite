@@ -31,11 +31,11 @@ fn invalid_input_never_creates_output() {
     let input = path.join("bad.dat");
     let output = path.join("output");
     fs::write(&input, b"short").unwrap();
-    rejects(run("unpack", &[&input, &output]), "82,208,308");
+    rejects(run("unpack", &[&input, &output]), "82,198,095");
     assert!(!output.exists());
     fs::File::create(&input)
         .unwrap()
-        .set_len(82_208_308)
+        .set_len(82_198_095)
         .unwrap();
     rejects(run("unpack", &[&input, &output]), "SHA-256 mismatch");
     assert!(!output.exists());

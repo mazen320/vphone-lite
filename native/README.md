@@ -16,7 +16,7 @@ The pinned [TLB bounds](https://github.com/atomsprout/qemu-vphone/blob/43f3f0a90
 
 ## Build on Windows
 
-Use an isolated development machine. Allow several GB of scratch space. Install the [upstream prerequisites](https://github.com/atomsprout/vphone-windows/blob/v0.5.43/docs/build.md) including the dated Rust nightly with the Windows gnullvm target. The exact CLANG64 package list is in [native.yml](../.github/workflows/native.yml), including libpng, libjpeg-turbo and SDL2_image. Run inside MSYS2 CLANG64 from the repository root.
+Use an isolated development machine. Allow several GB of scratch space. Install the [upstream prerequisites](https://github.com/atomsprout/vphone-windows/blob/v0.5.50/docs/build.md) including the dated Rust nightly with the Windows gnullvm target. The exact CLANG64 package list is in [native.yml](../.github/workflows/native.yml), including libpng, libjpeg-turbo and SDL2_image. Run inside MSYS2 CLANG64 from the repository root.
 
 ```bash
 bash native/build-pair.sh .build/pair

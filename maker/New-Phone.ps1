@@ -164,7 +164,7 @@ try {
     foreach ($name in $pins.Keys) {
         $path = Join-Path $Runtime $name
         if ((Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash -ne $pins[$name]) {
-            throw "Unexpected $name. Restore the verified 0.5.43 runtime."
+            throw "Unexpected $name. Restore the verified 0.5.50 runtime."
         }
     }
     . (Join-Path $Runtime 'vphone-devices.ps1')

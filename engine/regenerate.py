@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-INSTALLER = "dc6c5340f27a72384820f8b55e79eabdeb1c2c66b4d3e6876924058861bcc363"
+INSTALLER = "33baf504453d89bdc8e7b70e317cbb9d088cf26ee1bb2e2b9055ea10b16f6c66"
 QEMU = "bin/qemu-system-aarch64.exe"
 COMPACT = "fac086ffb0f52e9773354997114ddb8c929d13ee5f571ffbbbc260b210d5cf31"
 
@@ -23,11 +23,11 @@ def main():
     parser.add_argument("--seven", default="7z")
     parser.add_argument("--objcopy", default="llvm-objcopy")
     args = parser.parse_args()
-    if args.installer.stat().st_size != 82208308:
-        raise SystemExit("Wrong size for v0.5.43")
+    if args.installer.stat().st_size != 82198095:
+        raise SystemExit("Wrong size for v0.5.50")
     data = args.installer.read_bytes()
     if sha(data) != INSTALLER:
-        raise SystemExit("Wrong SHA-256 for v0.5.43")
+        raise SystemExit("Wrong SHA-256 for v0.5.50")
 
     # Independent reference implementation. 7-Zip lists NSIS offsets only.
     listing = subprocess.check_output(
@@ -38,8 +38,8 @@ def main():
         format=lzma.FORMAT_RAW,
         filters=[dict(id=lzma.FILTER_LZMA1, dict_size=1 << 26, lc=3, lp=0, pb=2)],
     )
-    stream = decoder.decompress(data[338465:], max_length=478597640)
-    if len(stream) != 478597639:
+    stream = decoder.decompress(data[338465:], max_length=478598732)
+    if len(stream) != 478598731:
         raise SystemExit("Unexpected NSIS stream size")
     manifest = []
     names = set()
