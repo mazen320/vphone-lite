@@ -16,16 +16,21 @@ namespace Lite {
             return box;
         }
         static string Capacity(int gib) {return gib<0?"Unknown":gib+" GiB";}
-        internal async void Computer() {
+        void ComputerHeader() {
             Header("SYSTEM CHECK","This PC","You can open an existing phone without the Linux build environment.",Home);
-            int watch=page;
-            var status=Add(T("Checking hardware and WSL…",14,Green,true),18);
-            var facts=await Task.Run(()=>Checks.Inspect(target??rt.Root));
-            if(watch!=page) return;
-            body.Children.Remove(status);
-            ShowComputer(facts);
         }
-        internal void ShowComputer(PcInfo info) {
+        internal async void Computer() {
+            ComputerHeader();
+            int watch=page;
+            Add(T("Checking hardware and WSL…",14,Green,true),18);
+            var gpu=Task.Run(()=>VulkanProbe.Check());
+            var facts=await Task.Run(()=>Checks.Inspect(target??rt.Root));
+            var result=await gpu;
+            if(watch!=page) return;
+            ShowComputer(facts,result);
+        }
+        internal void ShowComputer(PcInfo info,string result) {
+            ComputerHeader();
             Space(16);
             KV("Processor",info.Cpu);
             KV("Graphics",info.Gpu);
@@ -34,7 +39,8 @@ namespace Lite {
             KV("Free space",Capacity(info.FreeGiB)+" on "+Path.GetPathRoot(target??rt.Root));
             KV("Builder",info.Wsl);
             Notice(info);
-            Add(T("A Vulkan-capable graphics driver is required. The adapter name alone cannot confirm compatibility.",13,Gray),14);
+            Banner(result.Replace("Vulkan devices: ","Vulkan on ").Replace("VK_EXT_external_memory_host present","host memory supported").Replace("VK_EXT_external_memory_host absent","host memory unavailable"),!result.Contains("memory_host present"));
+            Add(T("This checks driver capabilities. Only a boot test can confirm that the phone renders correctly.",13,Gray),10);
             Add(Btn("Check again",Computer),16);
         }
         void Notice(PcInfo pc) {
@@ -82,18 +88,30 @@ namespace Lite {
             });
             var label=Add(T("Checking space on your drives…",14,Green,true),15);
             int watch=page;
+            var vk=Task.Run(()=>VulkanProbe.Check());
             var pc=await Task.Run(()=>Checks.Inspect(current));
+            string capability=await vk;
             if(page!=watch) return;
-            int need=pc.Sparse && new DriveInfo(Path.GetPathRoot(current)).DriveFormat=="NTFS"?32:70;
+            int need=70;
+            try {
+                var destination=new DriveInfo(Path.GetPathRoot(current));
+                var scratch=new DriveInfo(Path.GetPathRoot(builder));
+                if(!destination.IsReady || !scratch.IsReady || destination.DriveType!=DriveType.Fixed || scratch.DriveType!=DriveType.Fixed) {
+                    label.Text="Choose connected local fixed drives for both folders.";return;
+                }
+                if(pc.Sparse && destination.DriveFormat=="NTFS") need=32;
+            }
+            catch(IOException){label.Text="Reconnect the drive or choose another folder.";return;}
             string disk=Path.GetPathRoot(current), temp=Path.GetPathRoot(builder);
             bool together=string.Equals(temp,disk,StringComparison.OrdinalIgnoreCase);
             label.Text=together?String.Format("First setup estimate   ·   {0} GiB free needed on {1}   ·   {2} free",80+need,disk,Capacity(pc.FreeGiB)):
                 String.Format("First setup estimate   ·   {0} GiB on {1} and 80 GiB on {2}",need,disk,temp);
             if(pc.FreeGiB>=0 && pc.FreeGiB<(together?80+need:need)) label.Foreground=B(Amber);
-            Add(T("The maker checks actual space before copying. A larger phone may need more. An existing builder stays on its original drive.",13,Gray),5);
+            Add(T("Space is checked again before copying. A larger phone may need more. Reuse the same builder folder on later runs.",13,Gray),5);
+            if(!capability.Contains("memory_host present"))Banner("Vulkan support could not be confirmed. Check your graphics driver before starting a large download.",true);
             Notice(pc);
             string gb=new[]{"13.5","14","13"}[model];
-            Add(T("Start downloads about "+gb+" GB from Apple, plus Ubuntu, tools"+(rt.Installed?".":" and the 78.4 MiB runtime.")+" It uses a dedicated WSL 2 environment.",13,Gray),14);
+            Add(T("Setup downloads about "+gb+" GB from Apple, plus Ubuntu, tools"+(rt.Installed?".":" and the 78.4 MiB runtime.")+" It creates a dedicated WSL 2 environment.",13,Gray),14);
             var start=Add(Btn("Start setup",()=>{
                 Save("setup",current,builder,model.ToString());target=current;build=builder;
                 Operate("make",target,0);

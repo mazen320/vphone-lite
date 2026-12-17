@@ -23,17 +23,21 @@ Assert-Success 'UI build'
 if (-not $SkipRust) {
     $saved = $env:CARGO_ENCODED_RUSTFLAGS
     try {
-        $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=/local"
+        # Clean Windows installs may not have the Visual C++ redistributable.
+        $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=/local" + [char]31 + "-Ctarget-feature=+crt-static"
         cargo build --locked --release --manifest-path engine/Cargo.toml
         Assert-Success 'Rust build'
     } finally { $env:CARGO_ENCODED_RUSTFLAGS = $saved }
 }
 Copy-Item -LiteralPath engine\target\release\lite-engine.exe -Destination $release
+if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$release\lite-engine.exe")) -match 'VCRUNTIME[0-9_]+\.dll') {
+    throw 'The engine needs a separate Visual C++ runtime. Rebuild it with static CRT linkage.'
+}
 foreach ($file in 'New-Phone.ps1','Compact.ps1','copy_phone.py','LICENSE.upstream') {
     Copy-Item -LiteralPath "maker\$file" -Destination "$release\maker"
 }
-foreach ($file in 'LICENSE','README.md','engine\THIRD_PARTY.txt') {
-    if(Test-Path -LiteralPath $file) { Copy-Item -LiteralPath $file -Destination $release }
+foreach ($file in 'LICENSE','START-HERE.txt','engine\THIRD_PARTY.txt') {
+    Copy-Item -LiteralPath $file -Destination $release
 }
 if ($Preview -or $Test) {
     & $csc @refs @flags /main:Lite.Smoke /out:.build\Smoke.exe @src tests\Smoke.cs
@@ -44,6 +48,10 @@ if ($Preview -or $Test) {
     Assert-Success 'Smoke tests'
 }
 if ($Test) {
+    & $csc @refs /out:.build\VulkanTest.exe ui\VulkanProbe.cs tests\VulkanTest.cs
+    Assert-Success 'Vulkan test build'
+    & .\.build\VulkanTest.exe
+    Assert-Success 'Vulkan isolation'
     & $csc @refs /out:.build\ChecksTest.exe ui\Checks.cs tests\ChecksTest.cs
     Assert-Success 'Checks test build'
     & .\.build\ChecksTest.exe

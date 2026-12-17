@@ -51,7 +51,7 @@ namespace Lite {
             Win.Closing+=(s,e)=>{
                 if(!busy) return;
                 e.Cancel=true;
-                if(cancellation!=null && MessageBox.Show(Win,"Stop this operation safely? You can retry later.","Cancel operation",MessageBoxButton.YesNo)==MessageBoxResult.Yes) Cancel();
+                if(cancellation!=null && cancel!=null && cancel.IsEnabled && MessageBox.Show(Win,"Stop this operation safely? You can retry later.","Cancel operation",MessageBoxButton.YesNo)==MessageBoxResult.Yes) Cancel();
             };
             Win.Width=Math.Min(Win.Width,SystemParameters.WorkArea.Width);
             Win.Height=Math.Min(Win.Height,SystemParameters.WorkArea.Height);
@@ -164,22 +164,34 @@ namespace Lite {
             Directory.CreateDirectory(rt.Root);
             if(lines.Length==0) File.Delete(Setting(key)); else File.WriteAllLines(Setting(key),lines,Encoding.UTF8);
         }
+        internal static bool SavedFolder(string path) {
+            if(string.IsNullOrWhiteSpace(path) || !Regex.IsMatch(path,@"^[a-zA-Z]:\\[^\\]") || path.IndexOfAny(Path.GetInvalidPathChars())>=0) return false;
+            try { return string.Equals(Path.GetFullPath(path),path,StringComparison.OrdinalIgnoreCase); }
+            catch { return false; }
+        }
         void LoadChoices(){
             try {
-                if(File.Exists(Setting("builder"))) build=File.ReadAllText(Setting("builder")).Trim();
-                if(File.Exists(Setting("phone"))) phone=File.ReadAllText(Setting("phone")).Trim();
+                if(File.Exists(Setting("builder"))) {
+                    var path=File.ReadAllText(Setting("builder")).Trim();
+                    if(SavedFolder(path))build=path;
+                }
+                if(File.Exists(Setting("phone"))) {
+                    var path=File.ReadAllText(Setting("phone")).Trim();
+                    if(SavedFolder(path))phone=path;
+                }
                 if(File.Exists(Setting("setup"))) {
                     var a=File.ReadAllLines(Setting("setup")); int parsed;
-                    if(a.Length==3 && int.TryParse(a[2],out parsed) && parsed>=0 && parsed<models.Length && Path.IsPathRooted(a[0])) {
+                    if(a.Length==3 && int.TryParse(a[2],out parsed) && parsed>=0 && parsed<models.Length && SavedFolder(a[0]) && SavedFolder(a[1])) {
                         target=a[0];build=a[1];model=parsed;
                     }
                 }
-            } catch(IOException) {}
+            } catch(IOException) {} catch(UnauthorizedAccessException) {}
         }
     }
 
     internal static class Program {
-        [STAThread] public static int Main() {
+        [STAThread] public static int Main(string[] args) {
+            if(args.Length==1 && args[0]=="--vulkan-probe") return VulkanProbe.Run();
             using(var singleton=new Mutex(false,@"Local\VPhoneLite-780dbf9d-4208-4486-a72f-77de519aafad")) {
                 bool held;
                 try {held=singleton.WaitOne(0);} catch(AbandonedMutexException){held=true;}

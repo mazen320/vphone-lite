@@ -33,9 +33,12 @@ namespace Lite {
                 RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true };
             if(cache>0) info.EnvironmentVariables["VPHONE_TB_SIZE"]=cache.ToString();
             var errors = new StringBuilder();
+            string lastOutput = null;
             using(var p = new Process { StartInfo=info }) {
                 p.OutputDataReceived += delegate(object _, DataReceivedEventArgs e) {
-                    if(!String.IsNullOrWhiteSpace(e.Data)) line(e.Data);
+                    if(String.IsNullOrWhiteSpace(e.Data)) return;
+                    lastOutput=e.Data.Substring(0, Math.Min(e.Data.Length, 512));
+                    line(e.Data);
                 };
                 p.ErrorDataReceived += delegate(object _, DataReceivedEventArgs e) {
                     if(!String.IsNullOrWhiteSpace(e.Data)) lock(errors) if(errors.Length<2048) errors.AppendLine(e.Data);
@@ -44,7 +47,7 @@ namespace Lite {
                 p.WaitForExit();
                 if(p.ExitCode!=0) {
                     string text=errors.ToString().Trim();
-                    throw new IOException(text.Length>0?text:"The process stopped with code " + p.ExitCode + ".");
+                    throw new IOException(text.Length>0?text:(lastOutput??"The process stopped with code " + p.ExitCode + "."));
                 }
                 return p.ExitCode;
             }

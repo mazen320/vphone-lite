@@ -8,7 +8,7 @@ It reads the installer as data. It makes no network requests and runs no install
 From this directory with Rust 1.88 or later, run these PowerShell commands. The first line remaps paths under the Windows user profile in compiler diagnostics embedded in the executable.
 
 ```powershell
-$env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=/local"
+$env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=/local" + [char]31 + "-Ctarget-feature=+crt-static"
 cargo build --locked --release
 cargo test --locked --release
 ```
