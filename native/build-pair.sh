@@ -53,19 +53,26 @@ build_one() {
     cp out/qemu-release/qemu-system-aarch64.exe "$1/"
     "$1/qemu-system-aarch64.exe" --version
 }
+cpu_patches=(precise-flags tlb-index compact-tb dispatch-cache)
+if [[ $timing == 1 ]]; then cpu_patches+=(translation-time); fi
+if [[ $fixed_tlb == 1 ]]; then cpu_patches+=(fixed-tlb); fi
+if [[ $lazy_code == 1 ]]; then cpu_patches+=(lazy-code); fi
+apply_cpu_patches() {
+    local repo=$1 patch
+    shift
+    for patch in "${cpu_patches[@]}"; do
+        git -C "$repo" apply "$@" "$lite/native/$patch.patch"
+    done
+}
+# Check the complete stack before compiling. An isolated index sees earlier
+# patches while leaving the reference sources and their real index intact.
+(
+    export GIT_INDEX_FILE="$(cygpath -am "$work/patch-check.index")"
+    git -C source/external/qemu-vphone read-tree HEAD
+    apply_cpu_patches source/external/qemu-vphone --cached
+)
 build_one reference
-git -C "$cpu" apply "$lite/native/precise-flags.patch" "$lite/native/tlb-index.patch"
-git -C "$cpu" apply "$lite/native/compact-tb.patch"
-git -C "$cpu" apply "$lite/native/dispatch-cache.patch"
-if [[ $timing == 1 ]]; then
-    git -C "$cpu" apply "$lite/native/translation-time.patch"
-fi
-if [[ $fixed_tlb == 1 ]]; then
-    git -C "$cpu" apply "$lite/native/fixed-tlb.patch"
-fi
-if [[ $lazy_code == 1 ]]; then
-    git -C "$cpu" apply "$lite/native/lazy-code.patch"
-fi
+apply_cpu_patches "$cpu"
 git -C "$gpu" apply "$lite/native/creation-cache.patch"
 if [[ $stages == 1 ]]; then
     renderer="$work/source/external/reims-vgpu"

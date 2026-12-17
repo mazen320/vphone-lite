@@ -157,20 +157,6 @@ diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
      return tb_gen_code_inner(cpu, s);
  }
  
-@@ -714,6 +840,13 @@
-     }
- 
-     tb_jmp_cache_ras_stale(jc);
-+    /* Full flush and partial recycling both visit every CPU here before
-+     * reusing any TB memory. Other CPUs can also clear entries in parallel. */
-+    if (lite_dispatch_enabled) {
-+        for (int i = 0; i < LITE_DISPATCH_SLOTS; i++) {
-+            qatomic_set(&jc->lite_dispatch[i], NULL);
-+        }
-+    }
-     for (int i = 0; i < TB_JMP_CACHE_SIZE; i++) {
-         qatomic_set(&jc->array[i].tb, NULL);
-     }
 diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
 --- a/accel/tcg/cputlb.c
 +++ b/accel/tcg/cputlb.c
