@@ -1,0 +1,97 @@
+{
+  "boot_pairs": 2,
+  "workload": {
+    "rounds_per_boot": 2,
+    "warmup": true,
+    "settle_s": 130,
+    "apps": [
+      "Settings",
+      "Calendar"
+    ],
+    "position": "inset",
+    "leg_ms": 500,
+    "drag_s": 12,
+    "move_hz": 75,
+    "layer_version": 2,
+    "cpu_placement": "large_l3"
+  },
+  "apps": {
+    "Settings": {
+      "control": {
+        "attempts": 4,
+        "detected": 4,
+        "failed_terminations": 0,
+        "undetected": 0,
+        "median_s": 3.16
+      },
+      "candidate": {
+        "attempts": 4,
+        "detected": 4,
+        "failed_terminations": 0,
+        "undetected": 0,
+        "median_s": 2.945
+      },
+      "paired": {
+        "paired_samples": 2,
+        "excluded": 0,
+        "median_candidate_over_control": 0.938361
+      }
+    },
+    "Calendar": {
+      "control": {
+        "attempts": 4,
+        "detected": 4,
+        "failed_terminations": 0,
+        "undetected": 0,
+        "median_s": 3.05
+      },
+      "candidate": {
+        "attempts": 4,
+        "detected": 4,
+        "failed_terminations": 0,
+        "undetected": 0,
+        "median_s": 2.995
+      },
+      "paired": {
+        "paired_samples": 2,
+        "excluded": 0,
+        "median_candidate_over_control": 0.994553
+      }
+    }
+  },
+  "paired_app_boots": {
+    "paired_samples": 4,
+    "excluded": 0,
+    "median_candidate_over_control": 0.966728
+  },
+  "frames": {
+    "control": {
+      "drags": 4,
+      "calls": 3748,
+      "moves": 3600,
+      "skipped_targets": 0,
+      "gaps_50ms": 1,
+      "gaps_per_drag_minute": 1.25,
+      "mean_drag_p95_ms": 25.067,
+      "mean_drag_p99_ms": 32.941,
+      "mean_first_ms": 7.913,
+      "max_first_ms": 13.522,
+      "mean_tail_ms": 5.143,
+      "max_tail_ms": 11.809
+    },
+    "candidate": {
+      "drags": 4,
+      "calls": 3719,
+      "moves": 3600,
+      "skipped_targets": 0,
+      "gaps_50ms": 2,
+      "gaps_per_drag_minute": 2.5,
+      "mean_drag_p95_ms": 24.578,
+      "mean_drag_p99_ms": 32.662,
+      "mean_first_ms": 8.762,
+      "max_first_ms": 14.613,
+      "mean_tail_ms": 10.205,
+      "max_tail_ms": 15.48
+    }
+  }
+}

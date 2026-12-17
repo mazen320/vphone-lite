@@ -8,7 +8,7 @@ The verified NTFS phone used 17,500,733,440 allocated bytes before first boot. T
 
 The [4 GiB test](tests/phone/MEMORY.md) includes actual iOS resident memory observations. The [comparison tool](tests/phone/README.md#compare-separate-boots) runs offline on the published data. Use the [icon tap test](tests/phone/README.md#home-screen-tap-test) for Settings content and gesture confirmation.
 
-Use the [memory recorder](tests/phone/README.md#check-memory-on-a-16-gb-pc) during ordinary phone use. The [launch profiles](tests/phone/PHASES.md) and [frame gaps](tests/frames/TURNS.md) include reduced measurements for independent analysis.
+Use the [memory recorder](tests/phone/README.md#check-memory-on-a-16-gb-pc) during ordinary phone use. The [launch profiles](tests/phone/PHASES.md), [frame timings](tests/frames/FLOW.md) and [code memory comparisons](tests/phone/RECLAIM.md) include reduced measurements for independent analysis.
 
 ## Automated checks
 

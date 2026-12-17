@@ -1,0 +1,51 @@
+{
+  "boot_pairs": 2,
+  "workload": {
+    "rounds_per_boot": 2,
+    "warmup": false,
+    "settle_s": 0,
+    "apps": [],
+    "position": "top",
+    "leg_ms": 500,
+    "drag_s": 12,
+    "move_hz": 75,
+    "layer_version": 2,
+    "cpu_placement": "large_l3"
+  },
+  "apps": {},
+  "paired_app_boots": {
+    "paired_samples": 0,
+    "excluded": 0,
+    "median_candidate_over_control": null
+  },
+  "frames": {
+    "control": {
+      "drags": 4,
+      "calls": 4281,
+      "moves": 3600,
+      "skipped_targets": 0,
+      "gaps_50ms": 49,
+      "gaps_per_drag_minute": 61.25,
+      "mean_drag_p95_ms": 17.14,
+      "mean_drag_p99_ms": 73.369,
+      "mean_first_ms": 51.248,
+      "max_first_ms": 72.511,
+      "mean_tail_ms": 58.095,
+      "max_tail_ms": 63.531
+    },
+    "candidate": {
+      "drags": 4,
+      "calls": 4170,
+      "moves": 3600,
+      "skipped_targets": 0,
+      "gaps_50ms": 50,
+      "gaps_per_drag_minute": 62.5,
+      "mean_drag_p95_ms": 17.394,
+      "mean_drag_p99_ms": 71.827,
+      "mean_first_ms": 38.556,
+      "max_first_ms": 77.85,
+      "mean_tail_ms": 58.543,
+      "max_tail_ms": 75.267
+    }
+  }
+}

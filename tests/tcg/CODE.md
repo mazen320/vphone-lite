@@ -4,6 +4,8 @@
 
 Commit measures memory Windows has promised to back. It differs from physical RAM in use. Reserving two GiB of address space need not consume two GiB of either. The metadata for each translated block lives in a [separate arena](../../native/README.md#compact-translation-records).
 
+The [iOS boot comparisons](../phone/RECLAIM.md) include process memory, launches and scrolling with page reclamation on and off.
+
 ## Allocation checks on Windows 11
 
 All 12 [runs on the same x64 engine](results/code-commit.json) returned the expected checksum. Both modes reported the same code capacity for each configuration. Sizes below are committed memory in MiB, rounded to three decimal places.

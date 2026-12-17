@@ -1,0 +1,67 @@
+{
+  "pairs": [
+    {
+      "control": {
+        "samples": 62,
+        "seconds": 305.001,
+        "max_interval_s": 5.001,
+        "mean_private_mib": 4836.636,
+        "mean_resident_mib": 7378.45,
+        "peak_commit_mib": 5873.63,
+        "peak_resident_mib": 8307.2,
+        "code_reserved_mib": 2048.0,
+        "mean_code_mib": 2048.0,
+        "largest_code_drop_mib": 0,
+        "last_code_mib": 2048.0
+      },
+      "candidate": {
+        "samples": 62,
+        "seconds": 305.0,
+        "max_interval_s": 5.001,
+        "mean_private_mib": 4175.974,
+        "mean_resident_mib": 6924.087,
+        "peak_commit_mib": 5379.14,
+        "peak_resident_mib": 8136.21,
+        "code_reserved_mib": 2048.0,
+        "mean_code_mib": 1349.128,
+        "largest_code_drop_mib": 1620.937,
+        "last_code_mib": 1592.5
+      }
+    },
+    {
+      "control": {
+        "samples": 62,
+        "seconds": 305.001,
+        "max_interval_s": 5.001,
+        "mean_private_mib": 4907.083,
+        "mean_resident_mib": 7469.492,
+        "peak_commit_mib": 5919.63,
+        "peak_resident_mib": 8383.11,
+        "code_reserved_mib": 2048.0,
+        "mean_code_mib": 2048.0,
+        "largest_code_drop_mib": 0,
+        "last_code_mib": 2048.0
+      },
+      "candidate": {
+        "samples": 62,
+        "seconds": 305.0,
+        "max_interval_s": 5.002,
+        "mean_private_mib": 4118.274,
+        "mean_resident_mib": 6906.415,
+        "peak_commit_mib": 5637.13,
+        "peak_resident_mib": 8121.17,
+        "code_reserved_mib": 2048.0,
+        "mean_code_mib": 1329.549,
+        "largest_code_drop_mib": 1734.687,
+        "last_code_mib": 1620.938
+      }
+    }
+  ],
+  "mean_control_minus_candidate": {
+    "mean_private_mib": 724.735,
+    "mean_resident_mib": 508.72,
+    "peak_commit_mib": 388.495,
+    "peak_resident_mib": 216.465,
+    "mean_code_mib": 708.662
+  }
+}

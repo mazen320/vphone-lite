@@ -24,6 +24,8 @@ If Windows starts paging or memory is tight, shut down the phone and try **4 GiB
 
 The memory warning is advisory. It appears when available RAM or Windows commit headroom falls below the planning estimate of 13.5 GiB for the usual phone or 9.5 GiB for the smaller one. Each estimate allows for guest memory, 2 GiB of translated code, up to 1.5 GiB of block records and a 2 GiB margin. Actual usage varies. [The first iOS trials](tests/phone/MEMORY.md) ran on a 64 GB PC. This experimental profile still needs testing on physical 16 GB PCs.
 
+The [developer engine](tests/phone/RECLAIM.md) can return unused translation memory to Windows. In four short matched boots, average physical memory use fell by 509 MiB. The public preview still uses the original engine. See the [frame timing study](tests/frames/FLOW.md) for results at different scroll positions.
+
 ### Smoother scrolling and app switching
 
 Start with **Standard** graphics. Turn on **Show frame rates in this launcher** to see how often iOS updates its display, how often Windows presents a frame and the longest gap in the last interval. A still screen can show zero. Wait a few minutes after first boot for indexing to settle before comparing modes.
