@@ -4,6 +4,8 @@
 
 ## Where time goes
 
+On the Ryzen, [18 warm app relaunches](../tests/phone/GENERATION.md) showed a median of 4.144 ms of completed translation work across application CPUs between the first change and recognizable content. That interval lasted a median 2.572 s. Focus the next CPU experiment on execution of existing code. In [eight instrumented drags](../tests/frames/HID.md), the virtual touchscreen supplied changing positions during all 370 long presentation gaps. Check when the guest image changes before adjusting input frequency.
+
 During [tap launches on upstream’s Intel test PC](https://github.com/atomsprout/vphone-windows/blob/v0.5.50/docs/benchmarks.md#opening-an-app-by-a-tap), executing translated code accounted for 62% of busy CPU time. Generating translations accounted for 1%. Halving software TLB fills did little for launch time. The [pinned ARM translator](https://github.com/atomsprout/qemu-vphone/blob/43f3f0a90adfe98c60248b378664a4117ceb8d24/target/arm/tcg/translate-a64.c) already follows forward branches, caches indirect targets and predicts returns. Lite’s [branch experiment](../tests/tcg/README.md#measured-results) cut one synthetic loop’s elapsed time by 17.5% while the mixed case took 3.2% longer. Profile the target machine before choosing an optimization.
 
 ## A second tier for frequently repeated paths

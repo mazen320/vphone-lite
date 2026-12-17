@@ -29,6 +29,21 @@ The median placement ratios by app were 0.772 for Settings, 0.799 for Calendar a
 
 A miss means the requested visual response was unconfirmed within four seconds after finishing the action. It could reflect a late response, a tap before the content became interactive or a recognition failure. The original captures were temporary. Do not infer nine dropped taps from nine missed confirmations.
 
+### Follow-up on the Notes misses
+
+The original Notes detector allowed the entire popover to shift by four horizontal pixels. In a separate diagnostic after the scrolling tests we tried tapping immediately and after a 350 ms delay on the 96 MiB group. The detector missed eight responses in 11 attempts including the warm-up. A later local screen check found the menu open on all eight. Against an earlier reference, the same menu could settle up to nine pixels sideways. These late checks cannot establish when each menu opened.
+
+The detector now allows a common horizontal shift of up to 16 pixels or 2% of width, whichever is smaller. The threshold remains 80% with the same four-second deadline. A synthetic test rejects moving the two halves of the menu to different positions. On [two fresh boots](results/menus.csv), the corrected test confirmed **20 of 20** immediate Notes taps. Four confirmations used a shift of more than four pixels. The largest was seven. The original 120-launch results above are unchanged.
+
+| Application CPUs | Scheduling | Median Notes content, s | Median confirmed menu from icon press, s | Confirmed |
+| --- | --- | ---: | ---: | ---: |
+| 8 | Windows | 4.272 | 5.820 | 5 / 5 |
+| 8 | 96 MiB L3 | 3.663 | 4.920 | 5 / 5 |
+| 4 | Windows | 4.040 | 5.445 | 5 / 5 |
+| 4 | 96 MiB L3 | 3.434 | 4.686 | 5 / 5 |
+
+Both boots used the original engine with a 4 GiB guest and 2048 MiB translation cache. The Notes test started 130 seconds after readiness. Use [the tap test](README.md#calendar-and-notes) with `--phases` and orders 1001011001 for eight CPUs and 0110100110 for four. The two fresh boots used the same on-screen controls and normal shutdowns.
+
 ### Four versus eight virtual CPUs
 
 | Four CPU time divided by eight CPU time | Normal scheduling | 96 MiB group |

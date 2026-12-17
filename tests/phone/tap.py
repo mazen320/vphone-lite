@@ -150,11 +150,13 @@ class MenuPattern:
     def __init__(self, target, path):
         self.target = target
         self.path = Path(path)
+        self.shift = 0
 
     def score(self, frame):
         # The pinned screen_sample just validated this P6 dump. Read the
         # same capture at full horizontal resolution, without another QMP call.
         base = self.target.score(frame)
+        self.shift = 0
         if base >= .90:
             return base
         w, h = frame[:2]
@@ -170,18 +172,25 @@ class MenuPattern:
         def offset(i):
             y, x = divmod(i, cols)
             return 8 * (y * stride + x * 3)
+        # Two grid cells cover the offsets seen on the test phone. Never
+        # allow a candidate displacement to wrap around the row boundary.
+        limit = min(16, w // 50)
         points = [(offset(i), offset(j), k, tuple(c[i] for c in channels))
                   for i, j, k in self.target.edges
-                  if 4 <= (j % cols) * 8 < w - 4 and (i % cols) * 8 < w - 4]
+                  if all(limit <= (idx % cols) * 8 < w - limit for idx in (i, j))]
         if len(points) < 20:
             return base
         # Require the same shift for every edge, never independent best fits.
-        for dx in (-1, 1, -2, 2, -3, 3, -4, 4):
+        for dx in (x for step in range(1, limit + 1) for x in (-step, step)):
             d = 3 * dx
             hits = sum(rgb[j+d+k] - rgb[i+d+k] >= 32 and
                        all(abs(rgb[i+d+n] - value) <= 24 for n, value in enumerate(color))
                        for i, j, k, color in points)
-            base = max(base, hits / len(self.target.edges))
+            score = hits / len(self.target.edges)
+            if score > base:
+                base, self.shift = score, dx
+                if base >= .90:
+                    break
         return base
 
 
@@ -273,6 +282,8 @@ def trial(q, sample, icon, content, moved, changed=None, probe=None, *, button=N
     confirmed = wait_match(sample, moved, 0.50 if button is None else 0.80, 4)
     if confirmed is not None:
         result[response] = round(confirmed - start, 3)
+        if isinstance(moved, MenuPattern):
+            result["menu_shift_px"] = moved.shift
         if probe:
             marks[action] = probe.snapshot()
     if probe:

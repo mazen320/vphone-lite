@@ -32,7 +32,7 @@ Start with **Standard** graphics. Turn on **Show frame rates in this launcher** 
 
 If the same animation keeps stuttering, try **Extended cache**. It retains up to 512 released Vulkan pipelines for reuse, which costs memory. **Safe graphics** works around some driver incompatibilities. Shut down the phone between comparisons. No profile changes your system-wide graphics settings.
 
-If you see **Keep the phone on the CPU cores with more L3 cache**, try it with Standard graphics first. Lite preselects it only on a Ryzen 9 9950X3D with 16 physical cores detected and 16 hardware threads in the larger cache group. In [two comparisons](tests/phone/RESULTS.md) the phone opened apps sooner and scrolled faster using eight physical cores sharing 96 MiB of L3. Uncheck it to use normal Windows scheduling. Other workloads may benefit from more cores.
+If you see **Keep the phone on the CPU cores with more L3 cache**, try it with Standard graphics first. Lite preselects it only on a Ryzen 9 9950X3D with 16 physical cores detected and 16 hardware threads in the larger cache group. In [120 launches](tests/phone/APPS.md) on that PC, the median reduction in time to recognizable content was 19.6% across app and boot comparisons. Some follow-up actions were unconfirmed. See also the [earlier scrolling tests](tests/phone/RESULTS.md). Uncheck it to use normal Windows scheduling. Other workloads may benefit from more cores.
 
 [Direct Settings icon tests](tests/phone/TAPS.md) on the 9950X3D also favored the larger cache group. In the 4 GiB profile with the original engine, recognizable Settings content appeared in 3.90 seconds with this placement and 4.69 seconds under normal scheduling. The experimental engine took 4.09 seconds with the same larger group.
 

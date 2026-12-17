@@ -22,7 +22,7 @@ The thresholds for stalls, repetitions and test duration are engineering targets
 
 ## 2. Reduce CPU work on the launch path
 
-In [120 measured launches across four boots](tests/phone/APPS.md), using the 96 MiB cache group cut time to recognizable content by a median 19.6% on one Ryzen. Nine of 20 Notes menu responses on that group were unconfirmed. Keep placement optional. Changing the guest from eight to four application CPUs showed no consistent win. The [combined branch key](tests/tcg/packed/README.md) also failed to produce a consistent speedup.
+In [120 measured launches across four boots](tests/phone/APPS.md), using the 96 MiB cache group cut time to recognizable content by a median 19.6% on one Ryzen. Nine of 20 Notes menu responses on that group were unconfirmed in the original comparison. After correcting a popover alignment issue the [separate Notes follow-up](tests/phone/APPS.md#follow-up-on-the-notes-misses) confirmed all 20 attempts across both groups. Keep placement optional. Changing the guest from eight to four application CPUs showed no consistent win. The [combined branch key](tests/tcg/packed/README.md) also failed to produce a consistent speedup.
 
 The [three-boot launch study](tests/phone/PHASES.md) found that the interval from the first change to recognizable Settings content accounted for a median 76.8% of launch time. The direct memory lookup showed no consistent advantage. Profile work during that interval before promoting changes to generated code.
 
@@ -32,6 +32,8 @@ The [three-boot launch study](tests/phone/PHASES.md) found that the interval fro
 4. Prototype a [second translation tier](native/ARCHITECTURE.md) if the profile shows that a small number of repeated instruction paths dominate launch time. Compile new code quickly, then optimize only stable, frequently executed paths. Keep precise exceptions, self-modifying code, interrupts and multi-CPU memory ordering under differential tests.
 
 ## 3. Fix frame spikes at their source
+
+The [virtual touchscreen trace](tests/frames/HID.md) recorded at least three touch position changes inside each of 370 long gaps. Prioritize guest image updates, virtual display requests and work before the next host frame. The [per-CPU timings](tests/phone/GENERATION.md) show little time generating new code on warm app relaunches. Measure execution of existing translations separately from cold compilation.
 
 The [two-boot timing study](tests/frames/FLOW.md) placed 98.8% of long-gap time before the next host display request. Trace guest frame production and earlier GPU work during [the top-of-list turn](tests/frames/TURNS.md). A long gap overlapped every return to the starting finger position in the eight main top-of-list drags. Compare the opposite turn on the same clock.
 

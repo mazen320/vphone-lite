@@ -147,8 +147,38 @@ def drag(q, start, duration, clocked=False, now=time.monotonic, sleep=time.sleep
         q.touch(0.5, release_y, False)
 
 
+class HidMoves:
+    """Private QPC anchors for matching QEMU touchrep lines after a test."""
+
+    def __init__(self, q, ticks):
+        self.q, self.ticks = q, ticks
+        self.moves = []
+        self.release = None
+
+    def touch(self, x, y, *button):
+        if button:
+            if not button[0]:
+                self.release = self.ticks()
+            return self.q.touch(x, y, *button)
+        start = self.ticks()
+        result = self.q.touch(x, y)
+        self.moves.append((start, self.ticks()))
+        return result
+
+    def report(self, begin, end, freq):
+        def us(t):
+            return ((t - begin) * 1_000_000 + freq // 2) // freq
+
+        return dict(begin_ns=begin * 1_000_000_000 // freq, end_ns=end * 1_000_000_000 // freq,
+                    release_us=us(self.release), moves_us=[[us(a), us(b)] for a, b in self.moves])
+
+
 def scroll(bench, report, q, pid, log, duration, clocked=False, frames=False, leg_ms=500,
-           trace_stages=False, activity_probe=None):
+           trace_stages=False, activity_probe=None, hid=False):
+    if frames:
+        import presents
+    if hid:
+        q = HidMoves(q, presents.ticks)
     moves = None
     if activity_probe is not None:
         import activity
@@ -157,8 +187,7 @@ def scroll(bench, report, q, pid, log, duration, clocked=False, frames=False, le
         import stages
         _, first_stage = stages.header(stages.snapshot(pid))
     if frames:
-        import presents
-        _, initial = presents.header(presents.snapshot(pid))
+        frequency, initial = presents.header(presents.snapshot(pid))
     old = log.stat().st_size
     start = time.monotonic()
     cpu = bench.cpu_seconds(pid)
@@ -180,6 +209,10 @@ def scroll(bench, report, q, pid, log, duration, clocked=False, frames=False, le
     if frames:
         trace = presents.snapshot(pid)
         data["presents"] = presents.summarize(trace, initial, begin, finish, clocked, leg_ms)
+        if hid:
+            if frequency != presents.header(trace)[0]:
+                raise RuntimeError("Frame clock changed during drag")
+            data["hid"] = q.report(begin, finish, frequency)
         if trace_stages:
             data["pipeline"] = stages.summarize(stages.snapshot(pid), first_stage, begin, finish,
                                                 trace, initial, leg_ms)
@@ -235,7 +268,7 @@ def run(bench, report, q, pid, tmp, options):
             from phases import Probe
             probe = resources.enter_context(Probe(pid, q))
         frame = scroll(bench, report, q, pid, log, options.seconds, options.clocked, options.frames,
-                       options.leg_ms, options.stages, probe)
+                       options.leg_ms, options.stages, probe, options.hid)
     frame["io"] = storage_delta(counters, storage_counts(q))
     after = bench.screen_sample(q, tmp)
     frame["changed_fraction"] = round(bench.changed_fraction(before, after), 4)
@@ -309,6 +342,8 @@ def main():
     p.add_argument("--warmup", action="store_true",
                    help="Record a separate first round, excluded from the summary")
     p.add_argument("--frames", action="store_true", help="Read the opt-in Vulkan timing layer")
+    p.add_argument("--hid", action="store_true",
+                   help="Store private host clock anchors and move times for tests/frames/hid.py")
     p.add_argument("--stages", action="store_true",
                    help="Read the test renderer timeline alongside the Vulkan layer")
     p.add_argument("--activity", action="store_true",
@@ -321,6 +356,8 @@ def main():
         p.error("--arena requires --jit")
     if opts.stages and not (opts.frames and opts.clocked):
         p.error("--stages requires --frames and --clocked")
+    if opts.hid and not (opts.frames and opts.clocked):
+        p.error("--hid requires --frames and --clocked")
     if opts.activity and not opts.stages:
         p.error("--activity requires --stages")
     if not 100 <= opts.leg_ms <= 4000 or (opts.leg_ms != 500 and not opts.clocked):

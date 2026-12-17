@@ -147,7 +147,8 @@ class TapTest(unittest.TestCase):
             path = Path(folder, "sample.ppm")
             target = tap.MenuPattern(tap.button_pattern(first, after), path)
             for split, dx, expected in [(False, -3, True), (False, 3, True),
-                                        (False, 5, False), (True, 3, False)]:
+                                        (False, 8, True), (False, -16, True),
+                                        (False, 17, False), (True, 3, False)]:
                 rgb = bytearray([250]) * (stride * h)
                 for i, value in enumerate(channels[0]):
                     if value != 250:
@@ -157,6 +158,8 @@ class TapTest(unittest.TestCase):
                         rgb[pos:pos+3] = bytes([value])*3
                 path.write_bytes(f"P6\n{w} {h}\n255\n".encode() + rgb)
                 self.assertEqual(target.score(blank) >= .8, expected)
+                if expected:
+                    self.assertEqual(target.shift, dx)
 
     def test_search_reference_can_exclude_blinking_cursor_only_if_stable(self):
         from unittest.mock import Mock

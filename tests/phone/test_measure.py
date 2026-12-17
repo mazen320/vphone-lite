@@ -4,7 +4,7 @@ import os
 from topology import parse, candidate, topology, placements, application_cpus
 from measure import checked_qmp, summary, translation_stats, active_scroll, module, HERE
 import io
-from measure import storage_counts, storage_delta, drag, position_list
+from measure import storage_counts, storage_delta, drag, position_list, scroll
 from unittest.mock import Mock, patch
 
 import topology as placement
@@ -156,6 +156,30 @@ class DragTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "lost reply"):
             drag(q, self.t, 1, True, lambda: self.t, self.sleep)
         q.touch.assert_called_with(0.5, 0.75, False)
+
+    def test_private_clock_anchor_and_move_times_only_when_enabled(self):
+        def gesture(q, *args, **kwargs):
+            q.touch(0.5, 0.75, True)
+            q.touch(0.5, 0.72)
+            q.touch(0.5, 0.72, False)
+            return 1, 449
+
+        log = Mock()
+        log.open.side_effect = lambda *args: io.BytesIO()
+        for enabled in (False, True):
+            ticks = [9000, 9001, 9002, 15000, 15001] if enabled else [9000, 15001]
+            with patch("measure.drag", side_effect=gesture), \
+                 patch("measure.active_scroll", return_value={"guest": {"samples": 6}}), \
+                 patch("presents.ticks", side_effect=ticks), patch("presents.snapshot"), \
+                 patch("presents.header", return_value=(1000, 3)), patch("presents.summarize"):
+                bench = Mock()
+                bench.cpu_seconds.side_effect = [2, 3]
+                result = scroll(bench, None, self, 1, log, 6, True, True, hid=enabled)
+            if enabled:
+                self.assertEqual(result["hid"], dict(begin_ns=9000000000, end_ns=15001000000,
+                                                     release_us=6000000, moves_us=[[1000, 2000]]))
+            else:
+                self.assertNotIn("hid", result)
 
 
 class Helpers(unittest.TestCase):

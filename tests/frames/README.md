@@ -2,6 +2,8 @@
 
 Use this development tool with one visible test phone. It follows the [Khronos loader layer interface](https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderLayerInterface.md) and adds timestamps around `vkQueuePresentKHR`. It does not inspect pixels. One process-local, named Windows shared memory buffer holds the last 16,384 calls. It records timestamps, the Vulkan result and a counter that changes when the swapchain changes. There is no permanent layer installation. The launcher ZIP does not include this code.
 
+See the [touchscreen trace procedure](HID.md) to compare input delivery with long gaps on the same clock.
+
 ## Build and start
 
 Use PowerShell 7 with Visual Studio x64 C++ tools. From the Lite repository root, in a new PowerShell window, run the following. Use the same Vulkan-Headers revision as CI.
