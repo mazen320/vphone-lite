@@ -2,7 +2,7 @@
 
 A smaller Windows launcher for [vphone-windows](https://github.com/atomsprout/vphone-windows). Check your PC, open an existing virtual phone, or set up a new one with a guided installer.
 
-**[Download for Windows x64](https://github.com/mazen320/vphone-lite/releases/download/v0.2.0-preview.1/vphone-lite-windows-x64.zip)** · [Release notes and SHA-256](https://github.com/mazen320/vphone-lite/releases/tag/v0.2.0-preview.1) · [Windows tests](https://github.com/mazen320/vphone-lite/actions/workflows/windows.yml)
+**[Download for Windows x64](https://github.com/mazen320/vphone-lite/releases/download/v0.2.0-preview.2/vphone-lite-windows-x64.zip)** · [Release notes and SHA-256](https://github.com/mazen320/vphone-lite/releases/tag/v0.2.0-preview.2) · [Windows tests](https://github.com/mazen320/vphone-lite/actions/workflows/windows.yml)
 
 ![The vphone lite start screen has options to create a phone, open an existing folder or check this PC](assets/welcome.png)
 
@@ -28,6 +28,8 @@ If the same animation keeps stuttering, try **Extended cache**. It retains up to
 
 If you see **Keep the phone on the CPU cores with more L3 cache**, try it with Standard graphics first. Lite preselects it only on a Ryzen 9 9950X3D with 16 physical cores detected and 16 hardware threads in the larger cache group. In [two comparisons](tests/phone/RESULTS.md) the phone opened apps sooner and scrolled faster using eight physical cores sharing 96 MiB of L3. Uncheck it to use normal Windows scheduling. Other workloads may benefit from more cores.
 
+On eligible processors with two groups of six physical cores, **Use six guest CPUs on the cores with more L3 cache** is optional. When enabled, Lite assigns six virtual CPUs so the guest fits in the chosen group. If another program already limits the launcher to a subset of processor cores, Lite counts the available physical cores on supported non-hybrid systems. Four cores with eight hardware threads then get four guest CPUs. [Timing results and hardware limits](tests/frames/RESULTS.md).
+
 ### I need a new phone
 
 Read [WSL setup](#wsl-setup) first. Choose **Create a phone**, select a model and check both folders before starting. The iPhone 16 preset has the lowest display workload of the three presets. Use a new, empty phone folder on a fixed local drive. You can place the builder on another drive. Keep its location for future builds.
@@ -44,7 +46,7 @@ Starting creation installs a dedicated Ubuntu 26.04 distribution called `vphone-
 
 ## What gets smaller
 
-The launcher ZIP is about **224 KiB**. On first use it fetches the **78.4 MiB** Windows installer directly from upstream, unless you select a local copy. The Rust helper checks its SHA-256 and reads it as data. It removes debugging information from the emulator locally and verifies every resulting file before use. The other 194 application files are unchanged.
+The launcher ZIP is about **225 KiB**. On first use it fetches the **78.4 MiB** Windows installer directly from upstream, unless you select a local copy. The Rust helper checks its SHA-256 and reads it as data. It removes debugging information from the emulator locally and verifies every resulting file before use. The other 194 application files are unchanged.
 
 | Measured file sizes | Upstream 0.5.50 | Lite |
 | --- | ---: | ---: |
