@@ -1,0 +1,191 @@
+--- a/include/hw/core/cpu.h
++++ b/include/hw/core/cpu.h
+@@ -342,9 +342,23 @@
+ #ifdef CONFIG_TCG
+     CPUTLBCommon c;
+     CPUTLBDesc d[NB_MMU_MODES];
++    /* Native x64 experiment. Keep the fast descriptors close to env. */
++#define LITE_TLB_ENTRIES 1024
++    CPUTLBEntry lite_table[3][LITE_TLB_ENTRIES];
+     CPUTLBDescFast f[NB_MMU_MODES];
+ #endif
+ } CPUTLB;
++
++#ifdef CONFIG_TCG
++/* One immutable choice for every vCPU and the code shared by those CPUs. */
++extern int lite_fixed_tlb;
++
++static inline int lite_tlb_slot(unsigned idx)
++{
++    /* AArch64 E10_0, E10_1 and E10_1_PAN. Other modes stay dynamic. */
++    return lite_fixed_tlb && idx <= 4 && !(idx & 1) ? (int)(idx >> 1) : -1;
++}
++#endif
+ 
+ /*
+  * Low 16 bits: number of cycles left, used only in icount mode.
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -90,6 +90,22 @@
+ 
+ #define ALL_MMUIDX_BITS ((1ULL << NB_MMU_MODES) - 1)
+ 
++int lite_fixed_tlb;
++
++static void __attribute__((constructor)) lite_fixed_tlb_init(void)
++{
++#ifdef __x86_64__
++    const char *mode = getenv("VPHONE_LITE_FIXED_TLB");
++
++    /* "table" isolates capacity and layout from the generated lookup. */
++    if (mode && !strcmp(mode, "1")) {
++        lite_fixed_tlb = 1;
++    } else if (mode && !strcmp(mode, "table")) {
++        lite_fixed_tlb = 2;
++    }
++#endif
++}
++
+ static inline size_t tlb_n_entries(CPUTLBDescFast *fast)
+ {
+     return (fast->mask >> CPU_TLB_ENTRY_BITS) + 1;
+@@ -308,18 +324,21 @@
+     CPUTLBDesc *desc = &cpu->neg.tlb.d[mmu_idx];
+     CPUTLBDescFast *fast = cpu_tlb_fast(cpu, mmu_idx);
+ 
+-    tlb_mmu_resize_locked(desc, fast, now);
++    if (lite_tlb_slot(mmu_idx) < 0) {
++        tlb_mmu_resize_locked(desc, fast, now);
++    }
+     tlb_mmu_flush_locked(desc, fast);
+ }
+ 
+-static void tlb_mmu_init(CPUTLBDesc *desc, CPUTLBDescFast *fast, int64_t now)
+-{
+-    size_t n_entries = 1 << CPU_TLB_DYN_DEFAULT_BITS;
++static void tlb_mmu_init(CPUTLBDesc *desc, CPUTLBDescFast *fast, int64_t now,
++                         CPUTLBEntry *embedded)
++{
++    size_t n_entries = embedded ? LITE_TLB_ENTRIES : 1 << CPU_TLB_DYN_DEFAULT_BITS;
+ 
+     tlb_window_reset(desc, now, 0);
+     desc->n_used_entries = 0;
+     fast->mask = (n_entries - 1) << CPU_TLB_ENTRY_BITS;
+-    fast->table = g_new(CPUTLBEntry, n_entries);
++    fast->table = embedded ? embedded : g_new(CPUTLBEntry, n_entries);
+     desc->fulltlb = g_new(CPUTLBEntryFull, n_entries);
+     desc->ng_log = g_new(uint32_t, VPHONE_NG_LOG_MAX);
+     tlb_mmu_flush_locked(desc, fast);
+@@ -346,7 +365,10 @@
+     cpu->neg.tlb.c.dirty = 0;
+ 
+     for (i = 0; i < NB_MMU_MODES; i++) {
+-        tlb_mmu_init(&cpu->neg.tlb.d[i], cpu_tlb_fast(cpu, i), now);
++        int slot = lite_tlb_slot(i);
++        CPUTLBEntry *embedded = slot < 0 ? NULL : cpu->neg.tlb.lite_table[slot];
++
++        tlb_mmu_init(&cpu->neg.tlb.d[i], cpu_tlb_fast(cpu, i), now, embedded);
+     }
+ }
+ 
+@@ -359,7 +381,9 @@
+         CPUTLBDesc *desc = &cpu->neg.tlb.d[i];
+         CPUTLBDescFast *fast = cpu_tlb_fast(cpu, i);
+ 
+-        g_free(fast->table);
++        if (lite_tlb_slot(i) < 0) {
++            g_free(fast->table);
++        }
+         g_free(desc->fulltlb);
+     }
+ }
+--- a/tcg/i386/tcg-target.c.inc
++++ b/tcg/i386/tcg-target.c.inc
+@@ -2331,6 +2331,8 @@
+     unsigned mem_index = get_mmuidx(oi);
+     unsigned s_mask = (1 << s_bits) - 1;
+     int fast_ofs = tlb_mask_table_ofs(s, mem_index);
++    int slot = lite_fixed_tlb == 1 ? lite_tlb_slot(mem_index) : -1;
++    int table_base = TCG_REG_L0, table_index = -1, table_ofs = 0;
+     int tlb_mask;
+ 
+     ldst = new_ldst_label(s);
+@@ -2356,7 +2358,30 @@
+      * zero-extending AND retains the current per-CPU mask on every hit.
+      * The tag compare and all fault paths still see the full address.
+      */
+-    if (lite_tlb_index && TARGET_PAGE_BITS >= CPU_TLB_ENTRY_BITS &&
++    if (slot >= 0) {
++        /*
++         * The fast descriptor and the code below address the same entries.
++         * Form the entry offset with an immediate mask. Both loads then use
++         * env + offset + displacement. Preserve full-width tag comparisons,
++         * including alignment, page crossing and all slow-path flags.
++         */
++        QEMU_BUILD_BUG_ON((LITE_TLB_ENTRIES & (LITE_TLB_ENTRIES - 1)) != 0);
++        if (have_bmi2 && TARGET_PAGE_BITS <= 22) {
++            tcg_out_vex_modrm(s, OPC_RORX, TCG_REG_L0, 0, addr);
++            tcg_out8(s, TARGET_PAGE_BITS - CPU_TLB_ENTRY_BITS);
++        } else {
++            tcg_out_mov(s, tlbtype, TCG_REG_L0, addr);
++            tcg_out_shifti(s, SHIFT_SHR + tlbrexw, TCG_REG_L0,
++                           TARGET_PAGE_BITS - CPU_TLB_ENTRY_BITS);
++        }
++        tgen_arithi(s, ARITH_AND, TCG_REG_L0,
++                    (LITE_TLB_ENTRIES - 1) << CPU_TLB_ENTRY_BITS, 0);
++        table_base = TCG_AREG0;
++        table_index = TCG_REG_L0;
++        table_ofs = (int)offsetof(CPUNegativeOffsetState, tlb.lite_table) -
++                    (int)sizeof(CPUNegativeOffsetState) +
++                    slot * (LITE_TLB_ENTRIES << CPU_TLB_ENTRY_BITS);
++    } else if (lite_tlb_index && TARGET_PAGE_BITS >= CPU_TLB_ENTRY_BITS &&
+         TARGET_PAGE_BITS <= 22) {
+         tcg_out_vex_modrm(s, OPC_RORX, TCG_REG_L0, 0, addr);
+         tcg_out8(s, TARGET_PAGE_BITS - CPU_TLB_ENTRY_BITS);
+@@ -2371,8 +2396,10 @@
+                                 fast_ofs + offsetof(CPUTLBDescFast, mask));
+     }
+ 
+-    tcg_out_modrm_offset(s, OPC_ADD_GvEv + hrexw, TCG_REG_L0, TCG_AREG0,
+-                            fast_ofs + offsetof(CPUTLBDescFast, table));
++    if (slot < 0) {
++        tcg_out_modrm_offset(s, OPC_ADD_GvEv + hrexw, TCG_REG_L0, TCG_AREG0,
++                             fast_ofs + offsetof(CPUTLBDescFast, table));
++    }
+ 
+     /*
+         * If the required alignment is at least as large as the access,
+@@ -2388,9 +2415,8 @@
+     tlb_mask = TARGET_PAGE_MASK | a_mask;
+     tgen_arithi(s, ARITH_AND + trexw, TCG_REG_L1, tlb_mask, 0);
+ 
+-    /* cmp 0(TCG_REG_L0), TCG_REG_L1 */
+-    tcg_out_modrm_offset(s, OPC_CMP_GvEv + trexw,
+-                            TCG_REG_L1, TCG_REG_L0, cmp_ofs);
++    tcg_out_modrm_sib_offset(s, OPC_CMP_GvEv + trexw, TCG_REG_L1,
++                             table_base, table_index, 0, table_ofs + cmp_ofs);
+ 
+     /* jne slow_path */
+     tcg_out_opc(s, OPC_JCC_long + JCC_JNE, 0, 0, 0);
+@@ -2398,8 +2424,9 @@
+     s->code_ptr += 4;
+ 
+     /* TLB Hit.  */
+-    tcg_out_ld(s, TCG_TYPE_PTR, TCG_REG_L0, TCG_REG_L0,
+-                offsetof(CPUTLBEntry, addend));
++    tcg_out_modrm_sib_offset(s, OPC_MOVL_GvEv + hrexw, TCG_REG_L0,
++                             table_base, table_index, 0,
++                             table_ofs + offsetof(CPUTLBEntry, addend));
+ 
+     return ldst;
+ }
+--- a/accel/tcg/tcg-stats.c
++++ b/accel/tcg/tcg-stats.c
+@@ -182,6 +182,7 @@
+     g_string_append_printf(buf, "gen code size       %zu/%zu\n",
+                            tcg_code_size(), tcg_code_capacity());
+     g_string_append_printf(buf, "TB count            %zu\n", nb_tbs);
++    g_string_append_printf(buf, "Lite TLB mode       %d\n", lite_fixed_tlb);
+ #ifdef VPHONE_LITE_COMPACT_TB
+     g_string_append_printf(buf, "TB record stride    %zu bytes\n",
+                            ROUND_UP(sizeof(TranslationBlock), qemu_icache_linesize));

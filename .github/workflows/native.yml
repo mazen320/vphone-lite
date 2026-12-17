@@ -39,6 +39,7 @@ jobs:
         shell: msys2 {0}
         env:
           JOBS: 3
+          LITE_BUILD_FIXED_TLB: 1
         run: |
           set -euo pipefail
           bash native/build-pair.sh .build/pair

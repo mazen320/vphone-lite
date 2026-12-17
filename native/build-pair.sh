@@ -4,6 +4,8 @@ set -euo pipefail
 lite=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 work=${1:-"$lite/.build/pair"}
 jobs=${JOBS:-8}
+fixed_tlb=${LITE_BUILD_FIXED_TLB:-0}
+[[ $fixed_tlb == 0 || $fixed_tlb == 1 ]] || { echo 'Expected LITE_BUILD_FIXED_TLB=0 or 1' >&2; exit 1; }
 [[ ${MSYSTEM:-} == CLANG64 ]] || { echo 'Run in MSYS2 CLANG64.' >&2; exit 1; }
 [[ $jobs =~ ^[1-9][0-9]?$ ]] || { echo 'Invalid JOBS value' >&2; exit 1; }
 [[ ! -e "$work" && "$work" != *" "* ]] || { echo 'Choose a new folder without spaces.' >&2; exit 1; }
@@ -49,6 +51,9 @@ build_one reference
 git -C "$cpu" apply "$lite/native/precise-flags.patch" "$lite/native/tlb-index.patch"
 git -C "$cpu" apply "$lite/native/compact-tb.patch"
 git -C "$cpu" apply "$lite/native/dispatch-cache.patch"
+if [[ $fixed_tlb == 1 ]]; then
+    git -C "$cpu" apply "$lite/native/fixed-tlb.patch"
+fi
 git -C "$gpu" apply "$lite/native/creation-cache.patch"
 build_one candidate
 python -B "$lite/tests/tcg/arena.py" reference/qemu-system-aarch64.exe \
@@ -61,4 +66,12 @@ for cache in 1 64 3072; do
     python -B "$lite/tests/tcg/bench.py" candidate/qemu-system-aarch64.exe \
         --cache "$cache" --profile local-dispatch --rounds 1 --samples 1
 done
+if [[ $fixed_tlb == 1 ]]; then
+    for control in off table; do
+        python -B "$lite/tests/tcg/inline.py" candidate/qemu-system-aarch64.exe \
+            --control "$control" --rounds 2 --samples 2
+    done
+    python -B "$lite/tests/tcg/bench.py" candidate/qemu-system-aarch64.exe \
+        --profile direct --cache 3072 --rounds 1 --samples 2
+fi
 sha256sum reference/*.exe candidate/*.exe

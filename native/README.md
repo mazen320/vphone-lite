@@ -14,6 +14,12 @@ When testing the branch patch leave `VPHONE_FLAGS` unset. Lite removes that expe
 
 ### Memory indexing
 
+For a separate developer build, run `LITE_BUILD_FIXED_TLB=1 bash native/build-pair.sh .build/fixed-pair` from the repository root in MSYS2 CLANG64. This includes [fixed-tlb.patch](fixed-tlb.patch) in the candidate only. Even with the switch off, this binary reserves another 96 KiB of storage per CPU object. Other builds do not include these arrays.
+
+For this build, start with `VPHONE_LITE_FIXED_TLB` unset. Set it to `table` to use embedded 1,024-entry tables and ordinary generated lookups, or `1` to also address the entries directly from the CPU environment. Use a new process per setting. The `info jit` line `Lite TLB mode` reports 0, 2 or 1 respectively. Only ARM MMU indexes 0, 2 and 4 change. The code generator and helpers use the same entries. Flushes still invalidate them and the generated comparison still checks the full page tag, alignment and slow-path bits. No direct pointer to guest RAM is retained across accesses.
+
+Run [the ARM memory checks](../tests/tcg/inline.py) with both `--control off` and `--control table`. The latter isolates the generated lookup from capacity effects. The guest uses 16 KiB translation granules. The generic virt test machine uses 4 KiB target pages in QEMU. The iOS machine uses 16 KiB target pages. One guest page can occupy different slots depending on the offset of each pointer, so chain timings cannot predict iOS performance.
+
 The pinned [TLB bounds](https://github.com/atomsprout/qemu-vphone/blob/43f3f0a90adfe98c60248b378664a4117ceb8d24/accel/tcg/tlb-bounds.h) cap the number of entries at 2^(32 − page bits). With a 32-byte entry and a 16 KiB page, the original shifted address selects input bits 14 through 31 at most. A rotate by 9 wraps low address bits above the largest possible mask. The upper guest address still participates in the tag check. Tests include virtual addresses separated by 4 GiB. There was no consistent overall timing benefit, so this path is absent from launcher controls.
 
 ### Compact translation records
