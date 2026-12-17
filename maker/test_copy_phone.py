@@ -55,6 +55,28 @@ class CompactCopyTests(unittest.TestCase):
     def publish(self, success=True):
         self.shell("Publish-LitePhone $env:VPL_STAGE $env:VPL_TARGET 'iPhone17,3' '27.0.1' ($env:VPL_STAGE+'.cancel')", success)
 
+    def test_default_model_omitted_by_builder(self):
+        path = self.src / "config.plist"
+        config = plistlib.loads(path.read_bytes())
+        del config["guestProductType"]
+        config["schemaVersion"] = 2
+        path.write_bytes(plistlib.dumps(config))
+        with self.assertRaisesRegex(ValueError, "model or storage"):
+            copy_phone(self.src, self.stage, "iPhone19,4", "27.1", True,
+                       disk_bytes=8*CHUNK, reserve=0)
+        copy_phone(self.src, self.stage, "iPhone17,3", "27.0.1", True,
+                   disk_bytes=8*CHUNK, reserve=0)
+        self.assertEqual(path.read_bytes(), (self.stage / "config.plist").read_bytes())
+
+    def test_explicit_model_mismatch(self):
+        path = self.src / "config.plist"
+        config = plistlib.loads(path.read_bytes())
+        config["guestProductType"] = "iPhone19,4"
+        path.write_bytes(plistlib.dumps(config))
+        with self.assertRaisesRegex(ValueError, "model or storage"):
+            copy_phone(self.src, self.stage, "iPhone17,3", "27.0.1", True,
+                       disk_bytes=8*CHUNK, reserve=0)
+
     def test_sparse_payload(self):
         self.copy()
         self.assertEqual(set(f.name for f in self.stage.iterdir()), {*REQUIRED, "Disk.img", ".opengles-pending", "vphone-lite.json"})

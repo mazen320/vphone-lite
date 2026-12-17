@@ -43,7 +43,9 @@ def copy_phone(source, stage, model, version, sparse, *, disk_bytes=64*GIB, rese
         if (not size and name in REQUIRED) or size > 128*CHUNK:
             raise ValueError(f"Unexpected size for {name}")
     config = plistlib.loads((source / "config.plist").read_bytes())
-    if (config.get("guestProductType") != model or
+    # The upstream builder omits the default iPhone 16 model in schema 2.
+    # Match vphone-devices.ps1 only for a missing key. Reject explicit mismatches.
+    if (config.get("guestProductType", "iPhone17,3") != model or
             config.get("romImages") != {"avpBooter":"OpenAVB.bin", "avpSEPBooter":"OpenSEP.bin"} or
             config.get("diskImage") != "Disk.img" or config.get("nvramStorage") != "nvram.bin" or
             config.get("sepStorage") != "SEPStorage"):
