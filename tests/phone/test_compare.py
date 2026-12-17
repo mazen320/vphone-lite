@@ -23,6 +23,14 @@ def boot(times=((1, 4), (3, 6))):
                 rows=[row(values, i) for i, values in enumerate(times)])
 
 
+def placed(arm="1", mode="large_l3"):
+    doc = boot()
+    doc["order"] = arm * len(doc["rows"])
+    for row in doc["rows"]:
+        row["mode"] = mode
+    return doc
+
+
 class Comparison(unittest.TestCase):
     def test_pair_before_pooling_and_exclude_warmup(self):
         # Each app contributes one ratio per complete boot pair.
@@ -65,6 +73,43 @@ class Comparison(unittest.TestCase):
         out = compare.compare([(doc, doc)])
         self.assertEqual(out["apps"], {})
         self.assertIsNone(out["paired_app_boots"]["median_candidate_over_control"])
+
+    def test_placement_is_explicit_and_uniform_across_every_pair(self):
+        baseline = compare.compare([(boot(), boot())])
+        self.assertNotIn("cpu_placement", baseline["workload"])
+        for arm, mode in (("1", "large_l3"), ("4", "vcpu_l3")):
+            pair = (placed(arm, mode), placed(arm, mode))
+            with self.subTest(arm=arm):
+                out = compare.compare([pair], placement=arm)
+                self.assertEqual(out["workload"].pop("cpu_placement"), mode)
+                self.assertEqual(out, baseline)
+                with self.assertRaises(ValueError):
+                    compare.compare([pair])
+                with self.assertRaises(ValueError):
+                    compare.compare([pair, (pair[0], boot())], placement=arm)
+
+    def test_wrong_mode_mixed_order_or_incomplete_placement(self):
+        for order in ("10", "11", "111", "44"):
+            doc = placed()
+            doc["order"] = order
+            if order == "11":
+                doc["rows"][1]["mode"] = "original"
+            with self.subTest(order=order), self.assertRaises(ValueError):
+                compare.compare([(doc, placed())], placement="1")
+        doc = placed()
+        doc["warmup"]["mode"] = "original"
+        with self.assertRaises(ValueError):
+            compare.compare([(placed(), doc)], placement="1")
+
+    def test_cli_large_l3_requires_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = [Path(tmp) / f"boot-{i}.json" for i in range(2)]
+            for path in files:
+                path.write_text(json.dumps(placed()), encoding="utf8")
+            cmd = [sys.executable, "-B", str(Path(__file__).with_name("compare.py")), "--pair", *files]
+            self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            out = subprocess.run(cmd + ["--placement", "1"], capture_output=True, check=True)
+            self.assertEqual(json.loads(out.stdout)["workload"]["cpu_placement"], "large_l3")
 
     def test_mismatched_and_incomplete_boot_reports(self):
         for key, value in (("seconds", 15), ("leg_ms", 750), ("position", "top"),

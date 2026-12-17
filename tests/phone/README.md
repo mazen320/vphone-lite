@@ -42,7 +42,7 @@ python -B tests/phone/test_compare.py -v
 python -B tests/phone/compare.py --pair tests/phone/results/dispatch-off.json tests/phone/results/dispatch-on.json --pair tests/phone/results/dispatch-off2.json tests/phone/results/dispatch-on2.json
 ```
 
-The tool checks the round count, timing layer, gesture, settling period, app order and warm-up policy. It requires an all-zero order so the harness leaves processor placement unchanged. Warm-up rounds are excluded. The two columns for each app pool all detected appearances in each arm. For the paired statistic, divide the candidate median for a given app and boot by its control median, then take the median across the resulting ratios. A ratio of 0.70 means 30% less time. A failed termination, missed appearance or zero control median excludes that app and pair from the ratio. Check exclusions and failure counts before interpreting any change.
+The tool checks the round count, timing layer, gesture, settling period, app order and warm-up policy. By default it requires an all-zero order so the harness leaves processor placement unchanged. For experiments in which every measured round on both engines uses the same explicit placement, add `--placement 1` for whole-process L3 or `--placement 4` for application CPU threads only. Mixed placements are rejected. Warm-up rounds are excluded. The two columns for each app pool all detected appearances in each arm. For the paired statistic, divide the candidate median for a given app and boot by its control median, then take the median across the resulting ratios. A ratio of 0.70 means 30% less time. A failed termination, missed appearance or zero control median excludes that app and pair from the ratio. Check exclusions and failure counts before interpreting any change.
 
 Frame percentiles are means of per-drag percentiles. Long gaps per minute use the scheduled drag duration, excluding the rest between gestures. Inspect missed input targets and the first and last partial intervals separately. The output contains aggregate numbers and fixed labels. Keep your source reports private until reviewed.
 
@@ -105,6 +105,18 @@ The recorder checks the phone folder, process identity, start time and both list
 Each sample is about five seconds apart. `visible_mib` is RAM visible to Windows after hardware reservations. `available_mib` shows the amount Windows can readily use. `headroom_mib` is the difference between the system commit limit and committed memory. `resident_mib` includes shared pages. `private_mib` is process private committed memory. Peak counters cover the emulator's entire lifetime, including startup before recording. These numbers measure different resources and cannot be added together.
 
 `page_reads_s` is the Windows system-wide rate of disk reads used to resolve hard page faults. Blank means unavailable. Reads can come from other processes or memory-mapped files. The emulator's cumulative `faults` includes soft faults, which require no disk reads. Low available RAM, rising disk reads and pauses together warrant investigation. Keep incomplete sessions and unresponsive phones in the failure count.
+
+### Compare two memory configurations
+
+Record the same duration starting at the same point in each boot, with matching app and input workloads. Pair adjacent control and test runs. Put the control file first in each pair even if you booted the test configuration first. The [offline comparison](memory_report.py) needs no running phone.
+
+```powershell
+$pairs = @('--pair', 'control1.csv', 'test1.csv', '--pair', 'control2.csv', 'test2.csv')
+python -B tests/phone/memory_report.py @pairs
+python -B tests/phone/memory_report.py @pairs --samples | Set-Content -Encoding ascii reduced.csv
+```
+
+Use the first command for per-boot results and the mean difference across pairs. A positive difference means the test used less memory. Mean values assume a linear change between samples. Check the longest sampling interval before interpreting them. Peaks come from the process counters since start. The largest observed drop is a change between two samples and may miss intervening allocations. The second command exports only relative times and selected process and code memory figures. Keep the original files local. This tool rejects incomplete samples. Report unsuccessful boots separately.
 
 ## Comparing storage
 

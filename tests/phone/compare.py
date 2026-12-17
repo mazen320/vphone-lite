@@ -5,9 +5,12 @@ import math
 from pathlib import Path
 from statistics import mean, median
 
+from topology import MODES
+
 APPS = {"com.apple.Preferences": "Settings", "com.apple.mobilecal": "Calendar",
         "com.apple.mobilenotes": "Notes"}
 ARMS = ("control", "candidate")
+PLACEMENTS = ("0", "1", "4")
 MOVE_HZ = 75
 
 
@@ -27,18 +30,23 @@ def timing(value):
     return value
 
 
-def workload(doc):
+def workload(doc, placement="0"):
     """Check each round, including the optional warm-up, against one workload."""
+    require(placement in PLACEMENTS, "Unknown comparison placement")
+    mode = MODES[placement]
     rows, order = doc["rows"], doc["order"]
-    require(isinstance(rows, list) and rows and order == "0" * len(rows)
-            and all(row["mode"] == "original" for row in rows),
-            "Use a completed all-zero scheduling order")
+    require(isinstance(rows, list) and rows and order == placement * len(rows)
+            and all(row["mode"] == mode for row in rows),
+            f"Use a completed order containing only {placement} ({mode}) for every boot")
     require(doc["clocked"] is True, "Use --clocked with --frames")
     seconds = count(doc["seconds"], 6)
     leg = count(doc["leg_ms"], 100)
     position = doc["position"]
     require(leg <= 4000 and position in ("top", "inset", "resume"), "Invalid gesture")
     warmup = doc["warmup"]
+    # measure.py runs warm-up under the first arm and normally omits its mode.
+    require(warmup is None or (isinstance(warmup, dict) and warmup.get("mode", mode) == mode),
+            "Warm-up placement differs")
     apps = [item["app"] for item in rows[0]["launch"]]
     require(apps == list(APPS)[:len(apps)], "Unexpected apps or app order")
     version = rows[0]["scroll"]["presents"]["layer_version"]
@@ -61,9 +69,12 @@ def workload(doc):
         timing(p["tail_ms"])
         intervals = p["interval_ms"]
         require(timing(intervals["p95"]) <= timing(intervals["p99"]), "Invalid percentiles")
-    return dict(rounds_per_boot=len(rows), warmup=warmup is not None, settle_s=count(doc["settle"]),
+    spec = dict(rounds_per_boot=len(rows), warmup=warmup is not None, settle_s=count(doc["settle"]),
                 apps=[APPS[key] for key in apps], position=position, leg_ms=leg, drag_s=seconds,
                 move_hz=MOVE_HZ, layer_version=version)
+    if placement != "0":
+        spec["cpu_placement"] = mode
+    return spec
 
 
 def frames(boots, seconds):
@@ -108,14 +119,14 @@ def paired(ratios, total):
                 median_candidate_over_control=round(median(ratios), 6) if ratios else None)
 
 
-def compare(pairs):
+def compare(pairs, placement="0"):
     require(pairs, "Supply at least one pair")
     spec = None
     arms = {arm: [] for arm in ARMS}
     for pair in pairs:
         require(len(pair) == 2, "Expected one control and one candidate")
         for arm, doc in zip(ARMS, pair):
-            current = workload(doc)
+            current = workload(doc, placement)
             require(spec is None or current == spec, "Workloads differ across boots")
             spec = current
             arms[arm].append(doc)
@@ -136,6 +147,9 @@ def compare(pairs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--placement", choices=PLACEMENTS, default="0",
+                        help="Require a single CPU placement across boots. 0 original (default), "
+                             "1 large_l3, 4 vcpu_l3")
     parser.add_argument("--pair", nargs=2, action="append", required=True, type=Path,
                         metavar=("CONTROL", "CANDIDATE"))
     args = parser.parse_args()
@@ -149,7 +163,7 @@ def main():
                 seen.add(path)
                 docs.append(json.loads(path.read_text(encoding="utf-8-sig")))
             pairs.append(docs)
-        print(json.dumps(compare(pairs), indent=2, allow_nan=False))
+        print(json.dumps(compare(pairs, args.placement), indent=2, allow_nan=False))
     except (OSError, UnicodeError, json.JSONDecodeError):
         parser.error("Could not read a boot report as JSON")
     except (KeyError, TypeError, OverflowError, IndexError):

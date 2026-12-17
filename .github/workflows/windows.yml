@@ -40,6 +40,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/phone/test_phases.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tests/phone/test_memory_report.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/phone/test_pressure.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/frames/test_export.py -v
