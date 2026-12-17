@@ -56,3 +56,18 @@ We restricted the launcher process to groups of complete physical cores on the s
 The translation cache sizes were set for these tests. The four-core session recorded a cache clear between the two JIT queries. The six-core session recorded none. The two rows change several variables, so they verify correct configuration and show possible behavior under load. They do not measure the effect of changing one setting or establish performance on another machine. Neither configuration ran on a physical 6+6 processor or a 16 GB computer.
 
 When Windows restricts a supported non-hybrid process to fewer than eight physical cores, Lite counts each available core once, even when both SMT siblings are allowed. It keeps upstream's minimum of two guest CPUs. Multi-group systems, hybrid CPUs, custom CPU sets, explicit CPU overrides and incomplete topology information fall back to upstream behavior. The separate opt-in six-core L3 placement requires two whole groups of six cores with unequal caches of at least 96 and 32 MiB. That explicit choice includes a six-CPU limit.
+
+## Four-core translation experiments
+
+Keep the upstream translator defaults. We reran the four-core configuration on the same 32 MiB cache group with 4 guest CPUs and a 2 GiB translation buffer. Each row represents one boot, four detected app appearances and two 12-second inset drags after warm-up. The six-core test above ran between the initial control and the first experiment. The [per-round CSV](measurements.csv) includes Vulkan timing summaries for each drag.
+
+| Run | Ready, s | Median appearance, s | Window updates/s | p95 interval, ms | Gaps ≥50 ms | JIT clears before → after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| auto-four, defaults | 90.5 | 3.79 | 42.3 | 88.4 | 132 | 1 → 2 |
+| short-follow | 66.4 | 4.00 | 48.3 | 79.1 | 110 | 2 → 2 |
+| short-sync | 82.3 | 3.55 | 49.5 | 71.3 | 127 | 1 → 2 |
+| four-retest, defaults | 58.7 | 3.23 | 60.4 | 52.6 | 79 | 2 → 2 |
+
+The first experiment used `VPHONE_LONG_TB_FOLLOW=0` to stop following direct forward jumps while keeping upstream conditional exits. The second used the ordinary translation settings and `VPHONE_TLB_BARRIER_US=250` to shorten the wait before the synchronized fallback. The original mode 2 memory invalidation protocol stayed in use. Both experimental settings were process-local.
+
+Both experiments outpaced the first control on mean update rate and trailed the second. The control spread was larger than the apparent benefit, and the JIT clears occurred at different points in each run. Neither change has a demonstrated advantage. These four boots produced 16 successful measured app appearances. All 34 recorded drags in the full CSV combined captured 28,035 calls, with no missed input targets.
