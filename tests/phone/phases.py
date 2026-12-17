@@ -11,6 +11,7 @@ import sys
 import time
 
 import presents
+from topology import MODES
 
 
 def cpu_threads(q):
@@ -151,12 +152,12 @@ def observations(run, doc):
     if not run.isascii() or not run[:1].isalpha() or not run.replace("-", "").isalnum():
         raise ValueError("Choose a simple run label")
     order = doc["order"]
-    if not order or set(order) - {"0", "1"} or len(doc["rows"]) != len(order):
+    if not order or set(order) - {"0", "1", "4"} or len(doc["rows"]) != len(order):
         raise ValueError("Expected a completed tap test")
     if "phases" not in doc["warmup"]:
         raise ValueError("Use tap.py --phases")
     for i, row in enumerate(doc["rows"], 1):
-        mode = "large_l3" if order[i - 1] == "1" else "original"
+        mode = MODES[order[i - 1]]
         if row["mode"] != mode:
             raise ValueError("Unexpected scheduling order")
         for phase, key in (("change", "change_s"), ("content", "content_s"),

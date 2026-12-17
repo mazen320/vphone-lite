@@ -19,6 +19,8 @@ Replace the example path with your local launcher. Use a dedicated, trusted test
 
 ## Time the phone
 
+Use the optional [renderer stage probe](STAGES.md) to locate long gaps before and after host display entry. The standard presentation test works without it.
+
 The [test phone instructions](../phone/README.md) explain the required checkout, what input the test sends and which data stays private. In a separate PowerShell window, from the Lite repository root, run the following with your own paths. Use `--order 000` for a single control. The example compares both placements on a supported processor.
 
 ```powershell

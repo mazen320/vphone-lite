@@ -5,7 +5,71 @@ from topology import parse, candidate, topology, placements, application_cpus
 from measure import checked_qmp, summary, translation_stats, active_scroll, module, HERE
 import io
 from measure import storage_counts, storage_delta, drag, position_list
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+
+import topology as placement
+
+
+class CpuPlacement(unittest.TestCase):
+    def setUp(self):
+        self.group = dict(mib=96, mask=0xffff, cores=8, pairs=[3 << (i*2) for i in range(8)])
+        groups = [self.group, dict(mib=32, mask=0xffff0000, cores=8)]
+        self.cpu = {n: 0xffffffff for n in range(1, 10)}
+        self.q = Mock()
+        self.q.cmd.side_effect = [{"return": {"cpus": 8, "maxcpus": 9}},
+                                  {"return": [{"cpu-index": i, "thread-id": i+1} for i in range(9)]}]
+        api = self.api = Mock()
+        api.OpenProcess.return_value = 42
+        api.OpenThread.side_effect = lambda access, inherit, tid: tid
+        api.GetProcessIdOfThread.return_value = 7
+
+        def process_mask(handle, saved, system):
+            saved._obj.value = system._obj.value = 0xffffffff
+            return True
+
+        def assign(tid, mask):
+            previous, self.cpu[tid] = self.cpu[tid], mask
+            return previous
+
+        api.GetProcessAffinityMask.side_effect = process_mask
+        api.SetThreadAffinityMask.side_effect = assign
+        for mock in (patch.object(placement, "topology", return_value=groups),
+                     patch.object(placement.c, "windll", Mock(kernel32=api), create=True),
+                     patch.object(placement.c, "WinDLL", return_value=api, create=True)):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def test_only_vcpus_restricted_and_restored_on_failure(self):
+        initial = self.cpu.copy()
+        with self.assertRaisesRegex(RuntimeError, "stopped"):
+            with placement.trial_placement(7, "4", self.q):
+                self.assertEqual([self.cpu[n] for n in range(1, 10)], [0xffff]*8 + [0xffffffff])
+                raise RuntimeError("stopped")
+        self.assertEqual(self.cpu, initial)
+        self.api.SetProcessAffinityMask.assert_not_called()
+        self.assertEqual(self.api.CloseHandle.call_count, 9)
+
+    def test_preexisting_affinity_preserved_on_partial_setup(self):
+        self.cpu[4] = 0xff
+        initial = self.cpu.copy()
+        with self.assertRaisesRegex(RuntimeError, "Existing thread"):
+            with placement.trial_placement(7, "4", self.q):
+                self.fail()
+        self.assertEqual(self.cpu, initial)
+        self.assertEqual(self.api.CloseHandle.call_count, 5)
+
+    def test_wrong_thread_owner_stops_before_assignment(self):
+        self.api.GetProcessIdOfThread.return_value = 22
+        with self.assertRaisesRegex(RuntimeError, "owner"):
+            with placement.trial_placement(7, "4", self.q):
+                self.fail()
+        self.api.SetThreadAffinityMask.assert_not_called()
+
+    def test_whole_process_placement_still_restores_mask(self):
+        with placement.trial_placement(7, "1", self.q):
+            self.assertEqual(self.api.SetProcessAffinityMask.call_args.args[1].value, 0xffff)
+        self.assertEqual(self.api.SetProcessAffinityMask.call_args.args[1].value, 0xffffffff)
+        self.api.OpenThread.assert_not_called()
 
 
 class DragTests(unittest.TestCase):

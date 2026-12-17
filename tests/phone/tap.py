@@ -10,7 +10,7 @@ import tempfile
 import time
 
 import measure
-from topology import affinity
+from topology import MODES, trial_placement
 
 SETTINGS = {"bundle_id": "com.apple.Preferences"}
 
@@ -202,12 +202,13 @@ def main():
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--icon", nargs=2, type=float, required=True, metavar=("X", "Y"),
                    help="Normalized Settings icon center on the first Home Screen")
-    p.add_argument("--order", default="00000", help="0 keeps the original mask, 1 selects the larger L3")
+    p.add_argument("--order", default="00000",
+                   help="0 original, 1 large L3, 4 large L3 for application CPUs only")
     p.add_argument("--settle", type=int, default=130)
     p.add_argument("--phases", action="store_true",
                    help="Measure Windows CPU time and Vulkan calls. Requires the test layer.")
     args = p.parse_args()
-    if (not args.order or set(args.order) - {"0", "1"} or args.settle < 0 or args.out.exists()
+    if (not args.order or set(args.order) - {"0", "1", "4"} or args.settle < 0 or args.out.exists()
             or args.out.suffix.lower() != ".json" or not all(0 < x < 1 for x in args.icon)):
         p.error("Check icon fractions, order, settle and a new output JSON path")
     state = measure.session(args.vm)
@@ -247,14 +248,14 @@ def main():
         if warmup["scroll_confirmed_s"] is None:
             raise RuntimeError("Calibration failed. Check icon location and app state.")
         for arm in args.order:
-            with affinity(int(state["Pid"]), arm == "1"):
+            with trial_placement(int(state["Pid"]), arm, q):
                 home = reset(rpc, sample)
                 if (not same_icon(reference, home, args.icon)
                         or bench.changed_fraction(reference, home) > 0.04):
                     raise RuntimeError("Home Screen changed before icon tap")
                 result = trial(q, sample, args.icon, content, moved,
                                lambda frame: bench.changed_fraction(home, frame), probe)
-            rows.append(dict(mode="large_l3" if arm == "1" else "original", **result))
+            rows.append(dict(mode=MODES[arm], **result))
             print({k: v for k, v in rows[-1].items() if k != "phases"}, flush=True)
             doc = dict(order=args.order, settle=args.settle, warmup=warmup, rows=rows, summary=summary(rows))
             args.out.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")

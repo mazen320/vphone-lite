@@ -3,6 +3,8 @@ import ctypes as c
 import struct
 from contextlib import contextmanager, ExitStack
 
+MODES = {"0": "original", "1": "large_l3", "2": "per_core", "3": "small_l3", "4": "vcpu_l3"}
+
 
 def parse(records):
     cores, caches = [], []
@@ -77,7 +79,7 @@ def application_cpus(q):
 
 
 @contextmanager
-def pin_vcpus(pid, group, q):
+def pin_vcpus(pid, group, q, original=None):
     api = c.WinDLL("kernel32", use_last_error=True)
     api.OpenThread.restype = c.c_void_p
     api.OpenThread.argtypes = [c.c_ulong, c.c_int, c.c_ulong]
@@ -102,21 +104,26 @@ def pin_vcpus(pid, group, q):
             cleanup.callback(api.CloseHandle, h)
             if api.GetProcessIdOfThread(h) != pid:
                 raise RuntimeError("Unexpected vCPU thread owner")
-            previous = assign(h, mask)
+            # When the launcher mask stays intact, only the eight application
+            # CPU threads share the larger group. The SEP and workers stay free.
+            previous = assign(h, mask if original is None else group["mask"])
             cleanup.callback(assign, h, previous)
-            if previous != group["mask"]:
+            if previous != (group["mask"] if original is None else original):
                 raise RuntimeError("Existing thread placement detected")
         yield
 
 
 @contextmanager
-def affinity(pid, local, q=None, small=False):
-    if not local:
+def trial_placement(pid, arm, q):
+    if arm not in MODES:
+        raise ValueError("Unknown CPU placement")
+    if arm == "0":
         yield
         return
     api = c.windll.kernel32
     api.OpenProcess.restype = c.c_void_p
-    handle = c.c_void_p(api.OpenProcess(0x0200 | 0x1000, False, pid))
+    access = 0x1000 if arm == "4" else 0x0200 | 0x1000
+    handle = c.c_void_p(api.OpenProcess(access, False, pid))
     if not handle:
         raise c.WinError()
     try:
@@ -124,15 +131,19 @@ def affinity(pid, local, q=None, small=False):
         if not api.GetProcessAffinityMask(handle, c.byref(saved), c.byref(system)):
             raise c.WinError()
         groups = topology()
-        mask = candidate(groups, saved.value, small)
+        mask = candidate(groups, saved.value, arm == "3")
+        if arm == "4":
+            with pin_vcpus(pid, groups[0], q, original=saved.value):
+                yield
+            return
         if not api.SetProcessAffinityMask(handle, c.c_size_t(mask)):
             raise c.WinError()
         try:
-            if q is None:
-                yield
-            else:
+            if arm == "2":
                 with pin_vcpus(pid, groups[0], q):
                     yield
+            else:
+                yield
         finally:
             if not api.SetProcessAffinityMask(handle, saved):
                 raise c.WinError()

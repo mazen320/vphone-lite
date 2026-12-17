@@ -1,0 +1,65 @@
+# Finding a pause between frames
+
+The [Vulkan layer](README.md) measures the start and end of each presentation call. This optional developer build adds nine markers in the host display path. Both use the Windows performance counter. Compare markers inside each long gap to find which intervals warrant further profiling.
+
+## Make the test build
+
+Use the [native build instructions](../../native/README.md). From MSYS2 CLANG64, give the script a new folder without spaces. It applies [the renderer hooks](renderer.patch) to the pinned reims-vgpu source and adds the [Windows recorder](stages.rs) to the candidate only.
+
+```bash
+LITE_BUILD_STAGES=1 LITE_BUILD_FIXED_TLB=1 bash native/build-pair.sh .build/stages
+```
+
+The fixed TLB build option matches the experimental binary used here. Leave the lookup disabled at runtime. The display recorder works independently of it.
+
+Use the [local native packaging steps](../../native/README.md) to make a test launcher with the candidate. Start it in the [Vulkan profiling shell](README.md), after adding these process-only environment variables.
+
+```powershell
+$env:VPHONE_LITE_STAGES = '1'
+$env:VPHONE_LITE_FIXED_TLB = '0'
+```
+
+Select **Compact**, **Standard** graphics and **Show frame rates in this launcher**. Leave any L3 selection off at launch when testing different CPU placements. Use a single display, keep it visible at a fixed size and use only a dedicated test phone. The default launcher contains neither the layer nor the recorder.
+
+## Measure an active drag
+
+Follow the [phone test instructions](../phone/README.md). Use a new output filename for every series. Prefer short gestures to avoid filling either circular buffer. The first example waits 130 seconds, does a separate warm-up and records four 12-second drags. The second measures away from the top on the same boot.
+
+```powershell
+$test = @('--checkout', '.build/stages/source', '--vm', 'F:\TestPhone', '--seconds', '12', '--apps', '0', '--clocked', '--frames', '--stages', '--jit', '--arena')
+python -B tests/phone/measure.py @test --out .build/top.json --position top --order 1001 --settle 130 --warmup
+python -B tests/phone/measure.py @test --out .build/inset.json --position inset --order 0110 --settle 0
+python -B tests/frames/export.py .build/top.json .build/inset.json | Set-Content -Encoding ascii .build/drags.csv
+python -B tests/frames/pipeline.py .build/top.json .build/inset.json | Set-Content -Encoding ascii .build/pipeline.csv
+```
+
+Keep the source JSON private. It includes relative event times and per-drag metadata. The CSV uses each filename stem as a run label. Review the reduced numbers before sharing. A zero-gap drag has no rows in the pipeline table. Use the drag summary to count all attempts.
+
+## Reading one interval
+
+For a gap of at least 50 ms, the interval starts at one Vulkan presentation call and stops just before the next call starts. Markers are timed in microseconds relative to the press. Each records a fixed stage number and time. No pixels, addresses, handles, input positions or guest identifiers are stored in the ring.
+
+| CSV duration | Starts at | Ends at |
+| --- | --- | --- |
+| `previous_return_us` | Prior Vulkan call start | Return from the swapchain presentation routine |
+| `before_request_us` | That return | Entry to the next host `present_frame`, before the display lock |
+| `display_wait_us` | Entry to `present_frame` | After the display lock and wait for earlier frames |
+| `frame_setup_us` | End of wait | Frame signal before merging it into the callback queue |
+| `dispatch_us` | Signal | New-frame callback |
+| `wake_us` | Callback | Window starts acquiring a swapchain image |
+| `get_image_us` | Acquisition starts | Image acquired |
+| `encode_us` | Image acquired | Draw encoded and the window command buffer committed |
+| `schedule_us` | Window commit | Successful command buffer scheduling and image lookup |
+| `to_queue_us` | Scheduling marker | Next Vulkan presentation call start |
+
+The display may coalesce signals. New work can arrive before older work completes, and a window can redraw independently. The exporter fills the ten durations only when **every marker occurs once and in order**. Missing or ambiguous sequences retain their counts. The reader uses original ticks for counts and long-gap decisions. Relative microseconds can round a marker across a boundary, so those ambiguous splits are also withheld. The rounded durations may sum to one microsecond more or less than the gap.
+
+These are observed intervals between events. There is no propagated frame identifier. A delay before `present_frame` can include guest application work, translated CPU execution, guest waits, earlier GPU command processing, host scheduling or an intentionally unchanged image. Frame arrival here means entry into the virtual display routine. It does not directly measure a guest application's draw start, display scanout or physical touch latency.
+
+The recorder reserves a 1 MiB event array in a process-lifetime Windows mapping and publishes a sequence stamp after each timestamp. A stale, incomplete, mismatched or overwritten sample fails the test. The reader opens the mapping read-only. Nothing is installed globally. Close the profiling shell after launching the test phone.
+
+## Check whether the guest CPU threads are running
+
+Repeat the test separately with `--activity`. This calls Windows `QueryThreadCycleTime` on each application CPU thread after each clocked move. Sampling adds work to the sender. The test records the longest counter read and the time between sending a move and receiving a reply. A QMP reply confirms command processing on the host. It cannot establish when iOS consumed the input.
+
+The report compares pairs of consecutive samples entirely inside one long presentation gap with pairs entirely outside long gaps. It excludes pairs that straddle boundaries and those outside the first and last complete presentation calls. Each rate divides the sum of counter differences by the sum of the covered sample durations. The busiest-thread rate uses the largest individual delta in each pair. It may select different threads over time. Rates reflect cycles charged to the host threads, including translation and emulator work. They cannot measure guest instructions, CPU frequency or elapsed CPU time. Compare the two groups within each drag. A group without qualifying pairs has no rate.

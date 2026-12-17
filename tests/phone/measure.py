@@ -1,5 +1,6 @@
 """Measure a dedicated, running local test phone. See README before use."""
 import argparse
+from contextlib import ExitStack
 import hashlib
 import importlib.util
 import json
@@ -13,7 +14,7 @@ import sys
 import tempfile
 import time
 
-from topology import affinity
+from topology import MODES, trial_placement
 
 HERE = Path(__file__).resolve().parent
 PINS = {
@@ -147,7 +148,11 @@ def drag(q, start, duration, clocked=False, now=time.monotonic, sleep=time.sleep
 
 
 def scroll(bench, report, q, pid, log, duration, clocked=False, frames=False, leg_ms=500,
-           trace_stages=False):
+           trace_stages=False, activity_probe=None):
+    moves = None
+    if activity_probe is not None:
+        import activity
+        moves = activity.Moves(q, activity_probe)
     if trace_stages:
         import stages
         _, first_stage = stages.header(stages.snapshot(pid))
@@ -161,7 +166,7 @@ def scroll(bench, report, q, pid, log, duration, clocked=False, frames=False, le
         start = time.monotonic()  # Do not charge CPU counter collection to the drag.
     if frames:
         begin = presents.ticks()
-    sent, skipped = drag(q, start, duration, clocked, leg_ms=leg_ms)
+    sent, skipped = drag(moves or q, start, duration, clocked, leg_ms=leg_ms)
     if frames:
         finish = presents.ticks()
     elapsed = time.monotonic() - start
@@ -180,6 +185,8 @@ def scroll(bench, report, q, pid, log, duration, clocked=False, frames=False, le
                                                 trace, initial, leg_ms)
             if not all(data["pipeline"]["counts"].values()):
                 raise RuntimeError("Missing renderer stage. Check the developer build and frame statistics.")
+            if moves is not None:
+                data["activity"] = moves.report(begin, data["pipeline"])
     return data
 
 
@@ -222,8 +229,13 @@ def run(bench, report, q, pid, tmp, options):
     position_list(q, options.position)
     before = bench.screen_sample(q, tmp)
     counters = storage_counts(q)
-    frame = scroll(bench, report, q, pid, log, options.seconds, options.clocked, options.frames,
-                   options.leg_ms, options.stages)
+    with ExitStack() as resources:
+        probe = None
+        if options.activity:
+            from phases import Probe
+            probe = resources.enter_context(Probe(pid, q))
+        frame = scroll(bench, report, q, pid, log, options.seconds, options.clocked, options.frames,
+                       options.leg_ms, options.stages, probe)
     frame["io"] = storage_delta(counters, storage_counts(q))
     after = bench.screen_sample(q, tmp)
     frame["changed_fraction"] = round(bench.changed_fraction(before, after), 4)
@@ -285,7 +297,8 @@ def main():
     p.add_argument("--vm", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--settle", type=int, default=180)
-    p.add_argument("--order", default="000", help="0 original, 1 larger L3, 2 larger L3 with one core per guest CPU, 3 smaller L3")
+    p.add_argument("--order", default="000",
+                   help="0 original, 1 large L3, 2 per core, 3 small L3, 4 large L3 for application CPUs only")
     p.add_argument("--apps", type=int, choices=range(4), default=3)
     p.add_argument("--seconds", type=int, default=12)
     p.add_argument("--clocked", action="store_true",
@@ -298,6 +311,8 @@ def main():
     p.add_argument("--frames", action="store_true", help="Read the opt-in Vulkan timing layer")
     p.add_argument("--stages", action="store_true",
                    help="Read the test renderer timeline alongside the Vulkan layer")
+    p.add_argument("--activity", action="store_true",
+                   help="Sample application CPU cycles after clocked moves during a separate --stages run")
     p.add_argument("--jit", action="store_true",
                    help="Read QEMU translation cache counters before and after the experiment")
     p.add_argument("--arena", action="store_true", help="With --jit, record Windows translation record commits")
@@ -306,10 +321,11 @@ def main():
         p.error("--arena requires --jit")
     if opts.stages and not (opts.frames and opts.clocked):
         p.error("--stages requires --frames and --clocked")
+    if opts.activity and not opts.stages:
+        p.error("--activity requires --stages")
     if not 100 <= opts.leg_ms <= 4000 or (opts.leg_ms != 500 and not opts.clocked):
         p.error("Use --clocked with a leg length between 100 and 4000 ms.")
-    modes = {"0": "original", "1": "large_l3", "2": "per_core", "3": "small_l3"}
-    if (not opts.order or set(opts.order) - modes.keys() or opts.seconds < 6 or opts.settle < 0
+    if (not opts.order or set(opts.order) - MODES.keys() or opts.seconds < 6 or opts.settle < 0
             or opts.out.suffix.lower() != ".json" or opts.out.exists()):
         p.error("Check --order, --seconds (6+), --settle and choose a new output JSON.")
     state = session(opts.vm)
@@ -341,14 +357,14 @@ def main():
         warmup = None
         if opts.warmup:
             print("Warm-up round", flush=True)
-            with affinity(pid, opts.order[0] != "0", q if opts.order[0] == "2" else None, opts.order[0] == "3"):
+            with trial_placement(pid, opts.order[0], q):
                 warmup = run(bench, report, q, pid, tmp, opts)
         for arm in opts.order:
             print("Scheduling arm", arm, flush=True)
-            with affinity(pid, arm != "0", q if arm == "2" else None, arm == "3"):
+            with trial_placement(pid, arm, q):
                 time.sleep(3)
                 result = run(bench, report, q, pid, tmp, opts)
-            rows.append(dict(mode=modes[arm], **result))
+            rows.append(dict(mode=MODES[arm], **result))
             data = dict(order=opts.order, seconds=opts.seconds, settle=opts.settle, clocked=opts.clocked,
                         leg_ms=opts.leg_ms if opts.clocked else None, position=opts.position,
                         warmup=warmup, rows=rows, summary=summary(rows))
