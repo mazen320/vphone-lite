@@ -12,8 +12,101 @@ public static class ChecksTest
         count++;
     }
 
+    // Two 8-core L3 groups, two logical processors per physical core.
+    const int CacheOffset = 16 * 48;
+    const ulong SystemMask = 0xffffffffUL;
+    static byte[] Topology(uint first = 96, uint second = 32, ulong firstMask = 65535, ulong secondMask = 0xffff0000)
+    {
+        byte[] records = new byte[CacheOffset + 2 * 56];
+        for (int i = 0; i < 16; i++)
+        {
+            int pos = i * 48;
+            records[pos + 4] = 48;
+            records[pos + 8] = 1;
+            records[pos + 30] = 1;
+            BitConverter.GetBytes(3UL << (2 * i)).CopyTo(records, pos + 32);
+        }
+        for (int i = 0; i < 2; i++)
+        {
+            int pos = CacheOffset + 56 * i;
+            records[pos] = 2;
+            records[pos + 4] = 56;
+            records[pos + 8] = 3;
+            records[pos + 38] = 1;
+            BitConverter.GetBytes((i == 0 ? first : second) << 20).CopyTo(records, pos + 12);
+            BitConverter.GetBytes(i == 0 ? firstMask : secondMask).CopyTo(records, pos + 40);
+        }
+        return records;
+    }
+    static long Candidate(byte[] bytes)
+    {
+        return Checks.SelectLargeCache(bytes, SystemMask, SystemMask, null);
+    }
+    static void TopologyTests()
+    {
+        byte[] valid = Topology();
+        Expect(Candidate(valid) == 0xffff, "96 + 32 MiB, large first");
+        Expect(Candidate(Topology(32, 128)) == 0xffff0000L, "large second");
+        byte[] high = Topology(32, 96, 0xffff, 0xffff000000000000UL);
+        for (int i = 8; i < 16; i++)
+            BitConverter.GetBytes(3UL << (32 + 2 * i)).CopyTo(high, i * 48 + 32);
+        const ulong highSystem = 0xffff00000000ffffUL;
+        Expect(Checks.SelectLargeCache(high, highSystem, highSystem, null) == unchecked((long)0xffff000000000000UL),
+            "full-width native mask with sign bit");
+        Expect(Checks.SelectLargeCache(valid, 0x0fffffff, SystemMask, null) == 0, "restricted process");
+        Expect(Checks.SelectLargeCache(valid, SystemMask, SystemMask, "all") == 0, "VPHONE_CPUS override");
+        Expect(Checks.SelectLargeCache(valid, 0, 0, null) == 0, "no allowed CPUs");
+        Expect(Candidate(Topology(96, 96)) == 0, "symmetric L3");
+        Expect(Candidate(Topology(95, 32)) == 0, "large L3 below threshold");
+        Expect(Candidate(Topology(96, 31)) == 0, "small L3 below threshold");
+        Expect(Candidate(Topology(96, 32, 0x3fff, 0xffffc000)) == 0, "only seven physical cores on larger cache");
+        Expect(Candidate(Topology(96, 32, 0x3ffff, 0xfffc0000)) == 0, "only seven physical cores on smaller cache");
+        Expect(Candidate(Topology(96, 32, 0xffff, 0xffff0001)) == 0, "overlapping caches");
+        Expect(Candidate(Topology(96, 32, 0xffff, 0xfffe0000)) == 0, "incomplete L3 coverage");
+        Expect(Candidate(Topology(96, 32, 0x1fffe, 0xfffe0001)) == 0, "split SMT siblings");
+        Expect(Candidate(null) == 0 && Candidate(new byte[0]) == 0, "missing records");
+        for (int length = 1; length < valid.Length; length++)
+        {
+            byte[] prefix = new byte[length];
+            Array.Copy(valid, prefix, length);
+            if (Candidate(prefix) != 0) throw new Exception("Accepted a truncated topology.");
+        }
+        count++;
+        byte[] data = Topology();
+        data[CacheOffset + 38] = 0;
+        Expect(Candidate(data) == 0xffff, "legacy reserved cache count");
+        data = Topology();
+        Array.Resize(ref data, data.Length + 56);
+        Array.Copy(data, CacheOffset, data, CacheOffset + 112, 56);
+        Expect(Candidate(data) == 0, "third L3");
+        data[CacheOffset + 112 + 8] = 2;
+        Expect(Candidate(data) == 0xffff, "ignore L2");
+        Array.Resize(ref data, data.Length - 1);
+        Expect(Candidate(data) == 0, "truncated trailing record");
+        data = Topology();
+        Array.Resize(ref data, data.Length - 56);
+        Expect(Candidate(data) == 0, "single L3");
+        Action<int, byte, string> reject = (offset, value, name) => {
+            byte[] bytes = Topology();
+            bytes[offset] = value;
+            Expect(Candidate(bytes) == 0, name);
+        };
+        reject(4, 0, "zero length");
+        reject(4, 40, "short core");
+        reject(9, 1, "hybrid processor");
+        reject(30, 2, "multi-group core");
+        reject(40, 1, "core outside group zero");
+        reject(32, 0, "empty core");
+        reject(32, 15, "overlapping cores");
+        reject(CacheOffset + 4, 48, "short cache");
+        reject(CacheOffset + 16, 1, "separate instruction cache");
+        reject(CacheOffset + 38, 2, "multi-group cache");
+        reject(CacheOffset + 48, 1, "cache outside group zero");
+    }
+
     public static void Main()
     {
+        TopologyTests();
         Expect(Checks.CacheBudget(16, 16000, 40000) == 2048, "16 GiB tier");
         Expect(Checks.CacheBudget(24, 22000, 40000) == 4096, "24 GiB tier");
         Expect(Checks.CacheBudget(32, 24000, 40000) == 6144, "32 GiB tier");
@@ -86,12 +179,14 @@ public static class ChecksTest
             put("config.plist", "<plist><dict/></plist>");
             put("Disk.img", "");
             Expect(check() != null, "empty disk");
-            PcInfo pc = Checks.Inspect(Path.Combine(root, "uncreated", "destination"));
+            PcInfo pc = Checks.Inspect(Path.Combine(root, "uncreated", "destination"), false);
+            Expect(pc.LargeCacheMask == Checks.LargeCacheMask(), "inspected L3 candidate");
+            Expect(pc.LargeCacheMask == 0 || pc.Cores >= 16, "local candidate core count");
             Expect(pc.CacheMiB >= 2048 && pc.CacheMiB <= 8192, "inspected cache bound");
             Expect(pc.FreeGiB >= 0, "free space on destination volume");
             Expect(!Directory.Exists(Path.Combine(root, "uncreated")), "no destination created");
-            Console.WriteLine("PASS {0} checks. CPU cores {1}, RAM {2} GiB, cache {3} MiB, sparse {4}, {5}.",
-                count, pc.Cores, pc.RamGiB, pc.CacheMiB, pc.Sparse, pc.Wsl);
+            Console.WriteLine("PASS {0} checks. CPU cores {1}, RAM {2} GiB, cache {3} MiB, sparse {4}, L3 mask 0x{5:X}.",
+                count, pc.Cores, pc.RamGiB, pc.CacheMiB, pc.Sparse, pc.LargeCacheMask);
         }
         finally
         {

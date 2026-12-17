@@ -2,7 +2,11 @@
 
 The desktop app starts `New-Phone.ps1` with Windows PowerShell 5.1. Keep `Compact.ps1`, `copy_phone.py` and `LICENSE.upstream` beside it. Python runs **in the builder**, so Windows needs no Python installation for normal use.
 
-**Status** — The staging code passed small synthetic tests on Windows. No full WSL creation, real firmware transfer, boot, compatibility or storage benchmark has been performed for this version.
+**Device test, 17 December 2026.** On Windows 11 with WSL 2.6.3.0, the builder created an iPhone 16 with iOS 27.0.1. This was a development run across the runtime update from 0.5.43 to 0.5.50. Both versions use the same WSL tools. Only this model and one host were tested.
+
+The build resumed after moving the dedicated distribution from an HDD to an NVMe SSD. Step 5 took 2 h 51 min after resuming, including one failed virtual USB transfer during system sealing and an automatic retry. Firmware and tool downloads preceded that time. A quiet log during sealing can be normal. The second attempt spent about 26 minutes there.
+
+The first transfer to Windows revealed that the default phone can omit `guestProductType`. Lite now uses the same iPhone 16 default as [upstream](https://github.com/atomsprout/vphone-windows/blob/v0.5.50/app/vphone-devices.ps1#L37-L38). The corrected transfer reused the built disk. WSL copied and hashed it in 3 min 43 s, then Windows verified the full logical disk. The 64 GiB guest disk occupied **16.30 GiB** on NTFS before boot. The retained WSL virtual disk file measured about **66.3 GiB**. The Windows system drive also needed paging space. These sizes can grow.
 
 ## Launch contract
 

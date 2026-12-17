@@ -9,19 +9,21 @@ using System.Threading.Tasks;
 
 namespace Lite {
     internal sealed class LaunchSettings {
-        internal readonly bool Safe, Reuse, Stats, Branches, Metadata;
+        internal readonly bool Safe, Reuse, Stats, Branches, Metadata, LocalCpu;
         internal bool Native {get {return Branches || Metadata;}}
-        internal LaunchSettings(int graphics, bool stats, bool branches=false, bool nativeBuild=false) {
+        internal LaunchSettings(int graphics, bool stats, bool branches=false, bool nativeBuild=false, bool localCpu=false) {
             Safe=graphics==2;
             Reuse=graphics==1;
             Stats=stats;
             Branches=nativeBuild && branches && !Safe;
             Metadata=nativeBuild && Reuse;
+            LocalCpu=localCpu && !Safe;
         }
         internal void Apply(ProcessStartInfo info) {
             // Only set variables on this launch. Honor explicit driver and debug settings.
             var env=info.EnvironmentVariables;
-            if(Reuse && string.IsNullOrEmpty(env["M2V_KEPT_PIPELINES"])) env["M2V_KEPT_PIPELINES"]="512";
+            if(Reuse && (!env.ContainsKey("M2V_KEPT_PIPELINES") || string.IsNullOrEmpty(env["M2V_KEPT_PIPELINES"])))
+                env["M2V_KEPT_PIPELINES"]="512";
             if(Stats) env["REIMS_VGPU_STATS"]="1";
             // The optional upstream flag-elision path loses NZCV on a reproduced fault.
             // Keep architecturally visible condition flags precise in every Lite session.
@@ -76,6 +78,9 @@ namespace Lite {
                 RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true };
             if(cache>0) info.EnvironmentVariables["VPHONE_TB_SIZE"]=cache.ToString();
             if(session!=null) session.Apply(info);
+            // Recheck the current processor mask immediately before launching.
+            // Only our startup process and its children inherit this preference.
+            long cpuMask=session!=null && session.LocalCpu ? Checks.LargeCacheMask() : 0;
             var errors = new StringBuilder();
             var outputClosed=new TaskCompletionSource<bool>();
             var errorClosed=new TaskCompletionSource<bool>();
@@ -91,7 +96,13 @@ namespace Lite {
                     if(e.Data==null){errorClosed.TrySetResult(true);return;}
                     if(!String.IsNullOrWhiteSpace(e.Data)) lock(errors) if(errors.Length<2048) errors.AppendLine(e.Data);
                 };
-                p.Start(); p.StandardInput.Close(); p.BeginErrorReadLine(); p.BeginOutputReadLine();
+                p.Start();
+                if(cpuMask!=0) {
+                    try { p.ProcessorAffinity=new IntPtr(cpuMask); }
+                    catch(System.ComponentModel.Win32Exception) { } // Leave scheduling to Windows.
+                    catch(InvalidOperationException) { } // Already exited.
+                }
+                p.StandardInput.Close(); p.BeginErrorReadLine(); p.BeginOutputReadLine();
                 if(session==null) {
                     p.WaitForExit();
                 } else {

@@ -7,8 +7,13 @@ If you have a working phone, make a backup with the phone shut down.
 Choose Open a phone folder and select the folder with Disk.img.
 
 If you need a new phone, read the setup guide first. Creating a phone
-uses WSL 2, large downloads and substantial disk space. This preview
-has not completed a full device build or iOS boot in our tests.
+uses WSL 2, large downloads and substantial disk space. We tested an
+iPhone 16 running iOS 27.0.1 on one Windows 11 PC with an RTX 3080.
+First boot took about 11 minutes. Other PCs can take longer.
+
+Start with Automatic translation cache and Standard graphics.
+Use Show frame rates to compare scrolling after setup has finished.
+Shut the phone down from its window before switching settings.
 
 The Windows runtime downloads separately from atomsprout/vphone-windows
 on first use. No Apple software is included. This build is unsigned.

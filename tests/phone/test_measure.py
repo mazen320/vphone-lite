@@ -2,10 +2,35 @@ import struct
 import unittest
 import os
 from topology import parse, candidate, topology
-from measure import summary
+from measure import summary, translation_stats, active_scroll, module, HERE
+import io
+from unittest.mock import Mock
 
 
 class Helpers(unittest.TestCase):
+    def test_scrolling_excludes_idle_carry_but_keeps_real_stalls(self):
+        report = module("report", HERE.parent / "graphics" / "report.py")
+        def interval(rate, gap):
+            return (f"reims-vgpu stats: port 0: guest {rate}.0/s, max gap {gap}.0 ms; "
+                    f"window {rate}.0/s, max gap {gap}.0 ms; window GPU -\r\n").encode()
+        raw = interval(0, 6201) + interval(54, 6314) + interval(60, 50) + interval(0, 1040)
+        data = active_scroll(report, io.BytesIO(raw), 0, len(raw))
+        self.assertEqual(data["window"]["samples"], 2)
+        self.assertEqual(data["window"]["mean_fps"], 30)
+        self.assertEqual(data["window"]["longest_gap_ms"], 1040)
+        with self.assertRaises(RuntimeError):
+            active_scroll(report, io.BytesIO(raw), 0, len(interval(0, 6201)))
+
+    def test_translation_counts(self):
+        q = Mock()
+        q.cmd.return_value = {"return": "gen code size   3111222333/4294967296\r\n"
+                              "TB count     5300123\r\nTB flush count  2\r\n"}
+        self.assertEqual(translation_stats(q),
+                         dict(used_bytes=3111222333, capacity=4294967296, blocks=5300123, flushes=2))
+        q.cmd.return_value = {"error": "unavailable"}
+        with self.assertRaises(RuntimeError):
+            translation_stats(q)
+
     def test_asymmetric_cache(self):
         records = bytearray()
         for core in range(16):

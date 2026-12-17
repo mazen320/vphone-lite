@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import statistics
 import subprocess
@@ -54,8 +55,19 @@ if ($ports -notcontains [int]$env:LITE_QMP -or $ports -notcontains [int]$env:LIT
     return state
 
 
+def active_scroll(report, source, old, end):
+    # The renderer carries its last frame timestamp across reporting periods.
+    # The first frame after a static screen can close a multi-second idle gap.
+    # Exclude that period, then keep every period, even a complete stall.
+    for line in report.lines(source, old, end):
+        match = report.STATS.search(line)
+        if (match and int(match["port"]) == 0 and float(match["guest"]) > 0
+                and (match["window"] is None or float(match["window"]) > 0)):
+            return report.summarize(source, source.tell(), end)
+    raise RuntimeError("No frame updates during the drag. Check the screen and enable frame stats.")
+
+
 def scroll(bench, report, q, pid, log, duration):
-    # Follow upstream's drag pattern. Drop the first potentially partial stats interval.
     old = log.stat().st_size
     start = time.monotonic()
     cpu = bench.cpu_seconds(pid)
@@ -74,11 +86,7 @@ def scroll(bench, report, q, pid, log, duration):
     cpu_used = bench.cpu_seconds(pid) - cpu
     with log.open("rb") as f:
         end = log.stat().st_size
-        f.seek(old)
-        for raw in iter(f.readline, b""):
-            if report.STATS.search(raw.rstrip(b"\r\n")):
-                break
-        data = report.summarize(f, min(f.tell(), end), end)
+        data = active_scroll(report, f, old, end)
     if not data["guest"] or data["guest"]["samples"] < duration // 2:
         raise RuntimeError("Missing frame samples. Use REIMS_VGPU_STATS=1 at launch.")
     data.update(input_events=i, cores=round(cpu_used/elapsed, 3))
@@ -109,6 +117,18 @@ def run(bench, report, q, pid, tmp, options):
     frame["changed_fraction"] = round(bench.changed_fraction(before, after), 4)
     print("Scroll", frame["guest"], "host window", frame["window"], flush=True)
     return dict(launch=launch, scroll=frame)
+
+
+def translation_stats(q):
+    # info jit walks translated blocks. Only request it outside timed sections.
+    text = q.cmd("human-monitor-command", **{"command-line": "info jit"}).get("return", "")
+    size = re.search(r"^gen code size\s+([0-9]+)/([0-9]+)", text, re.M)
+    count = re.search(r"^TB count\s+([0-9]+)", text, re.M)
+    flushes = re.search(r"^TB flush count\s+([0-9]+)", text, re.M)
+    if not (size and count and flushes):
+        raise RuntimeError("Unable to read translation-buffer statistics")
+    return dict(used_bytes=int(size[1]), capacity=int(size[2]), blocks=int(count[1]),
+                flushes=int(flushes[1]))
 
 
 def summary(rows):
@@ -144,6 +164,8 @@ def main():
     p.add_argument("--seconds", type=int, default=12)
     p.add_argument("--warmup", action="store_true",
                    help="Record a separate first round, excluded from the summary")
+    p.add_argument("--jit", action="store_true",
+                   help="Read QEMU translation cache counters before and after the experiment")
     opts = p.parse_args()
     if (not opts.order or set(opts.order) - set("01") or opts.seconds < 6 or opts.settle < 0
             or opts.out.suffix.lower() != ".json" or opts.out.exists()):
@@ -167,6 +189,7 @@ def main():
     time.sleep(opts.settle)
     if session(opts.vm) != state:
         raise RuntimeError("The phone session changed while settling.")
+    start_jit = translation_stats(q) if opts.jit else None
     with tempfile.TemporaryDirectory(dir=opts.out.parent) as folder:
         tmp = (Path(folder).resolve() / "sample.ppm").as_posix()
         warmup = None
@@ -183,6 +206,10 @@ def main():
             data = dict(order=opts.order, seconds=opts.seconds, settle=opts.settle,
                         warmup=warmup, rows=rows, summary=summary(rows))
             opts.out.write_text(json.dumps(data, indent=2)+"\n", encoding="utf-8")
+    if opts.jit:
+        data["jit"] = dict(before=start_jit, after=translation_stats(q))
+        opts.out.write_text(json.dumps(data, indent=2)+"\n", encoding="utf-8")
+        print("Translation cache", data["jit"], flush=True)
     print(json.dumps(data["summary"], indent=2))
 
 

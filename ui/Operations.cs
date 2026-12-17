@@ -112,7 +112,7 @@ namespace Lite {
                 }
                 if(operation=="launch"){
                     cancel.IsEnabled=false; Status("Starting the emulator",-1);
-                    var session=new LaunchSettings(graphics,statistics,branches,rt.HasNative);
+                    var session=new LaunchSettings(graphics,statistics,branches,rt.HasNative,localCpu);
                     await Task.Run(()=>rt.StartPhone(folder,cache,session));
                 }
                 if(operation!="runtime"){ phone=folder; Save("phone",phone); }

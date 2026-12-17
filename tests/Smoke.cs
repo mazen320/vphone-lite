@@ -103,6 +103,7 @@ namespace Lite {
                 Expect(native.Native && start.EnvironmentVariables["VPHONE_CREATION_CACHE"]=="1024" &&
                     start.EnvironmentVariables["VPHONE_LITE_SPLIT_CC"]=="1" && !start.EnvironmentVariables.ContainsKey("VPHONE_FLAGS"),"Native switch isolation");
                 Expect(!new LaunchSettings(2,true,true,true).Native && !new LaunchSettings(1,true,true,false).Native,"Stock fallback");
+                Expect(!new LaunchSettings(2,true,true,true,true).LocalCpu && new LaunchSettings(0,false,false,false,true).LocalCpu,"Safe mode restores Windows scheduling");
                 start.EnvironmentVariables["VPHONE_LITE_TLB_INDEX"]="1";
                 new LaunchSettings(1,false,false,true).Apply(start);
                 Expect(!start.EnvironmentVariables.ContainsKey("VPHONE_LITE_TLB_INDEX") &&
@@ -129,6 +130,9 @@ namespace Lite {
                 Render(l,"computer",932,645);
                 l.ShowReady(@"D:\Phones\iPhone 16",pc,18L<<30);
                 Render(l,"launch",932,645);
+                pc.LargeCacheMask=65535;
+                l.ShowReady(@"D:\Phones\iPhone 16",pc,18L<<30);
+                Render(l,"launch-cache",932,645);
                 l.RuntimePage();Render(l,"runtime",932,645);
                 Expect(rt.StartArgs(@"C:\a b\foo",true).EndsWith(" -VM \"C:\\a b\\foo\" -Safe"),"Quoted path");
                 Expect(Launcher.Latest("STEP old\nSomething else\nSTEP new\n","STEP ")=="STEP new","Latest setup progress");

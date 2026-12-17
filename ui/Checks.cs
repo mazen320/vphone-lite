@@ -17,6 +17,7 @@ namespace Lite
         public bool WslReady, Sparse;
         public int RamGiB = -1, AvailableMiB = -1, CommitFreeMiB = -1, FreeGiB = -1, Cores = -1;
         public int WslMemoryMiB = -1, CacheMiB = 2048;
+        public long LargeCacheMask;
     }
 
     // Advisory preflight. Inspect on a worker thread. Nothing here boots a distro or edits settings.
@@ -30,6 +31,11 @@ namespace Lite
         }
         [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref Memory m);
         [DllImport("kernel32.dll")] static extern bool GetLogicalProcessorInformationEx(int relation, IntPtr data, ref int bytes);
+        [DllImport("kernel32.dll")] static extern ushort GetActiveProcessorGroupCount();
+        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll")] static extern bool IsWow64Process2(IntPtr process, out ushort emulation, out ushort native);
+        [DllImport("kernel32.dll")] static extern bool GetProcessAffinityMask(IntPtr process, out UIntPtr allowed, out UIntPtr system);
+        [DllImport("kernel32.dll")] static extern bool GetProcessDefaultCpuSets(IntPtr process, IntPtr ids, uint capacity, out uint count);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         static extern bool GetVolumePathName(string path, StringBuilder volume, int length);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
@@ -73,6 +79,7 @@ namespace Lite
             }
             catch { }
             try { pc.Cores = FastCores(); } catch { }
+            pc.LargeCacheMask = LargeCacheMask();
             try
             {
                 List<string> names = new List<string>();
@@ -109,6 +116,96 @@ namespace Lite
             }
             catch { }
             return pc;
+        }
+
+        // An opt-in candidate only. Never change the process or thread affinity here.
+        public static long LargeCacheMask()
+        {
+            try
+            {
+                if (IntPtr.Size != 8 || GetActiveProcessorGroupCount() != 1) return 0;
+                IntPtr process = GetCurrentProcess();
+                ushort emulation, native;
+                UIntPtr allowed, system;
+                uint sets;
+                if (!IsWow64Process2(process, out emulation, out native) || native != 0x8664 || emulation != 0
+                    || !GetProcessAffinityMask(process, out allowed, out system)
+                    || !GetProcessDefaultCpuSets(process, IntPtr.Zero, 0, out sets) || sets != 0) return 0;
+
+                const int RelationAll = 0xffff;
+                int length = 0;
+                GetLogicalProcessorInformationEx(RelationAll, IntPtr.Zero, ref length);
+                if (length <= 0 || length > 4 * 1024 * 1024) return 0;
+                int capacity = length;
+                IntPtr data = Marshal.AllocHGlobal(capacity);
+                try
+                {
+                    if (!GetLogicalProcessorInformationEx(RelationAll, data, ref length)
+                        || length <= 0 || length > capacity) return 0;
+                    byte[] records = new byte[length];
+                    Marshal.Copy(data, records, 0, length);
+                    return SelectLargeCache(records, allowed.ToUInt64(), system.ToUInt64(),
+                        Environment.GetEnvironmentVariable("VPHONE_CPUS"));
+                }
+                finally { Marshal.FreeHGlobal(data); }
+            }
+            catch { return 0; } // Older Windows versions may lack the CPU-set or architecture queries.
+        }
+
+        // x64 SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX records. Reject partial coverage,
+        // mixed core types and any cache boundary that would split a physical core.
+        internal static long SelectLargeCache(byte[] records, ulong allowed, ulong system, string cpuOverride)
+        {
+            if (records == null || system == 0 || allowed != system || !String.IsNullOrEmpty(cpuOverride)) return 0;
+            var cores = new List<ulong>();
+            ulong covered = 0;
+            int rank = -1, caches = 0;
+            ulong[] masks = new ulong[2];
+            uint[] sizes = new uint[2];
+            for (int pos = 0; pos < records.Length; )
+            {
+                if (records.Length - pos < 8) return 0;
+                int kind = BitConverter.ToInt32(records, pos);
+                int size = BitConverter.ToInt32(records, pos + 4);
+                if (size < 8 || size > records.Length - pos || (size & 7) != 0) return 0;
+                if (kind == 0) // RelationProcessorCore
+                {
+                    if (size != 48 || BitConverter.ToUInt16(records, pos + 30) != 1
+                        || BitConverter.ToUInt16(records, pos + 40) != 0) return 0;
+                    int efficiency = records[pos + 9];
+                    if (rank >= 0 && efficiency != rank) return 0;
+                    rank = efficiency;
+                    ulong core = BitConverter.ToUInt64(records, pos + 32);
+                    if (core == 0 || (covered & core) != 0) return 0;
+                    covered |= core;
+                    cores.Add(core);
+                }
+                else if (kind == 2) // RelationCache. Older Windows leaves GroupCount reserved (zero).
+                {
+                    if (size != 56 || BitConverter.ToUInt16(records, pos + 38) > 1
+                        || BitConverter.ToUInt16(records, pos + 48) != 0) return 0;
+                    if (records[pos + 8] == 3)
+                    {
+                        if (caches == 2 || BitConverter.ToUInt32(records, pos + 16) != 0) return 0; // CacheUnified
+                        sizes[caches] = BitConverter.ToUInt32(records, pos + 12);
+                        masks[caches] = BitConverter.ToUInt64(records, pos + 40);
+                        caches++;
+                    }
+                }
+                pos += size;
+            }
+            if (covered != system || caches != 2 || (masks[0] & masks[1]) != 0
+                || (masks[0] | masks[1]) != system || sizes[0] == sizes[1]) return 0;
+            int large = sizes[0] > sizes[1] ? 0 : 1;
+            if (sizes[large] < (96u << 20) || sizes[1 - large] < (32u << 20)) return 0;
+            int count = 0;
+            foreach (ulong core in cores)
+            {
+                ulong part = core & masks[large];
+                if (part == core) count++;
+                else if (part != 0) return 0;
+            }
+            return count >= 8 && cores.Count - count >= 8 ? unchecked((long)masks[large]) : 0;
         }
 
         // The upstream launcher gives the guest the highest efficiency class.

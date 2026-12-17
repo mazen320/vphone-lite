@@ -11,12 +11,14 @@ python -B tests/phone/test_measure.py -v
 python -B tests/phone/measure.py --checkout .build/vphone-windows --vm 'F:\TestPhone' --out .build/reference.json --order 000 --settle 180 --warmup
 ```
 
-The script checks the registered Windows process, start time, folder and ports. It uses the local upstream client to sample when each app appears and settles. It drags in Settings for 12 seconds, skipping the first frame report to avoid a partial interval. It saves timings and aggregate counters, without phone paths, IDs or raw logs. Screens sampled for app timing live only in a temporary folder during the test. Treat outputs as private until reviewed. A static screen or missing frames calls for inspection before using the result.
+The script checks the registered Windows process, start time, folder and ports. It uses the local upstream client to sample when each app appears and settles. It drags in Settings for 12 seconds. The first reporting interval with guest and window activity can include the previous idle gap, so measurements start with the next interval. All subsequent stalls count. The JSON contains timings and aggregate counters. Screens sampled for app timing live only in a temporary folder during the test. Treat outputs as private until reviewed. A static screen or missing frames calls for inspection before using the result.
 
 For an exploratory scheduling comparison on a processor with two unequal L3 groups, run `python -B tests/phone/topology.py` and use `--order 01101001` in the measurement command. A zero preserves the original scheduling. A one temporarily restricts this emulator to the larger cache group, if it has at least eight fast physical cores and is within its allowed mask. Normal exits and exceptions restore the mask. Forced termination may leave that one process restricted until the phone shuts down. Never apply a topology result to an untested processor family.
 
 For a rendering or translator comparison use the same all-zero order across fresh boots, vary one launch setting at a time and alternate which build goes first. Keep cold and warmed runs separate. Count failed launches. The 95th percentile of the **largest gap in each reporting interval** is a stutter indicator, not a per-frame percentile. Guest and window FPS can differ. See [the frame log parser](../graphics/README.md).
 
 Use `--warmup` to record the first pass separately and exclude it from the summary. Review `terminate_errors` before comparing launches. A failed termination could leave an app running. The scroll CPU metric reports host core equivalents over the drag interval.
+
+Use `--jit` to capture translated bytes, block count and cache flush count after settling and again at the end. QEMU walks all blocks, so the query can pause the guest. Compare flush-count changes over the same workload. A flush can have other causes besides memory pressure.
 
 Optional `REIMS_VGPU_WORK_COUNTS=1` can quantify work such as shader-cache reads. Collect those diagnostics separately. Enabling counters can change timing.
