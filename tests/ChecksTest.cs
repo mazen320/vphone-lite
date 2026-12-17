@@ -112,7 +112,13 @@ public static class ChecksTest
         Expect(Checks.CacheBudget(32, 24000, 40000) == 6144, "32 GiB tier");
         Expect(Checks.CacheBudget(64, 50000, 60000) == 8192, "64 GiB tier");
         Expect(Checks.CacheBudget(64, 18000, 50000) == 4096, "physical headroom");
-        Expect(Checks.CacheBudget(64, 50000, 16000) == 2048, "commit headroom");
+        Expect(Checks.CacheBudget(64, 50000, 16000) == 3072, "commit headroom");
+        for (int gib=3;gib<=8;gib++) {
+            int threshold=10240+gib*1792;
+            Expect(Checks.CacheBudget(64, threshold, threshold) == gib*1024, "fits exactly");
+            Expect(Checks.CacheBudget(64, threshold-1, 50000) == (gib-1)*1024, "leave room for Windows");
+            Expect(Checks.CacheBudget(64, 50000, threshold-1) == (gib-1)*1024, "avoid commit pressure");
+        }
         Expect(Checks.CacheBudget(64, -1, 40000) == 2048, "unknown headroom");
         Expect(Checks.ParseWslMemory("[wsl2]\r\nmemory=12GB\r\n") == 12288, "WSL memory in GB");
         Expect(Checks.ParseWslMemory("[WSL2]\nMemory = 8704MB # note\n[other]\nmemory=5GB") == 8704, "WSL memory in MB");

@@ -112,6 +112,9 @@ namespace Lite {
                 }
                 if(operation=="launch"){
                     cancel.IsEnabled=false; Status("Starting the emulator",-1);
+                    // The first download or a long review can change available memory.
+                    // Never exceed the amount shown on the review screen.
+                    if(cache>2048) cache=Math.Min(cache,Checks.UpdateMemory(new PcInfo()));
                     var session=new LaunchSettings(graphics,statistics,branches,rt.HasNative,localCpu);
                     await Task.Run(()=>rt.StartPhone(folder,cache,session));
                 }
@@ -137,7 +140,8 @@ namespace Lite {
             }
             Header("PHONE SESSION","Launch requested","The phone opens in its own window. Its first boot can take several minutes. You can close this launcher.",Home);
             if(statistics) SessionStats(folder);
-            Space(14);KV("Home screen","Ctrl + H"); KV("Pause or resume","Ctrl + P");KV("Lock or wake","Ctrl + L");
+            Space(14);KV("Translation cache",cache>0?cache/1024+" GiB":"Original");
+            KV("Home screen","Ctrl + H"); KV("Pause or resume","Ctrl + P");KV("Lock or wake","Ctrl + L");
             Banner("Use Phone → Shut down in the phone window before restarting your PC.");
             Add(Btn("Open phone folder",()=>Open(folder)),16);
         }

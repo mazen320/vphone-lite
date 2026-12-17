@@ -19,6 +19,8 @@ For a rendering or translator comparison use the same all-zero order across fres
 
 Use `--warmup` to record the first pass separately and exclude it from the summary. Review `terminate_errors` before comparing launches. A failed termination could leave an app running. The scroll CPU metric reports host core equivalents over the drag interval.
 
+The harness rejects failed QMP commands, including touch events and screen captures. The summary excludes launches with termination errors from timing medians but counts them among missing results. Compare the per-app counts and `scroll_events` across runs. The drag advances one step per completed input request plus a 12 ms sleep, so a slow response changes the number of steps sent. At the default duration the interval maximum's 95th percentile will usually equal the largest reported gap during that drag.
+
 Use `--jit` to capture translated bytes, block count and cache flush count after settling and again at the end. QEMU walks all blocks, so the query can pause the guest. Compare flush-count changes over the same workload. A flush can have other causes besides memory pressure.
 
 Optional `REIMS_VGPU_WORK_COUNTS=1` can quantify work such as shader-cache reads. Collect those diagnostics separately. Enabling counters can change timing.

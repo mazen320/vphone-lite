@@ -46,22 +46,22 @@ namespace Lite
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern uint GetCompressedFileSize(string path, out uint high);
 
-        // Use only the existing 2/4/6/8 GiB tiers. Leave 8 GiB for the guest and
+        // Use the upstream ceilings. Leave 8 GiB for the guest and
         // 2 GiB for other work. Allow for records alongside the cache (up to 75%).
         // A low result still uses the upstream minimum, not a promise that it fits.
         public static int CacheBudget(int totalGiB, int availableMiB, int commitFreeMiB)
         {
             int cap = totalGiB >= 60 ? 8192 : totalGiB >= 30 ? 6144 : totalGiB >= 22 ? 4096 : 2048;
             long headroom = (long)Math.Min(availableMiB, commitFreeMiB) - 10240;
-            while (cap > 2048 && cap * 7 / 4 > headroom) cap -= 2048;
+            // Keep another GiB of translations when it fits between upstream tiers.
+            while (cap > 2048 && cap * 7 / 4 > headroom) cap -= 1024;
             return cap;
         }
 
         static int MiB(ulong bytes) { return (int)Math.Min((ulong)int.MaxValue, bytes >> 20); }
 
-        public static PcInfo Inspect(string destination, bool includeWsl = true)
+        internal static int UpdateMemory(PcInfo pc)
         {
-            PcInfo pc = new PcInfo();
             Memory m = new Memory { Length = (uint)Marshal.SizeOf(typeof(Memory)) };
             if (GlobalMemoryStatusEx(ref m))
             {
@@ -71,6 +71,13 @@ namespace Lite
                 // Use the unrounded total when applying the upstream tier thresholds.
                 pc.CacheMiB = CacheBudget((int)(m.Total >> 30), pc.AvailableMiB, pc.CommitFreeMiB);
             }
+            return pc.CacheMiB;
+        }
+
+        public static PcInfo Inspect(string destination, bool includeWsl = true)
+        {
+            PcInfo pc = new PcInfo();
+            UpdateMemory(pc);
             try
             {
                 string name = Registry.GetValue(@"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\CentralProcessor\0",

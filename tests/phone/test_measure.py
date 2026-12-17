@@ -2,12 +2,37 @@ import struct
 import unittest
 import os
 from topology import parse, candidate, topology
-from measure import summary, translation_stats, active_scroll, module, HERE
+from measure import checked_qmp, summary, translation_stats, active_scroll, module, HERE
 import io
 from unittest.mock import Mock
 
 
 class Helpers(unittest.TestCase):
+    def test_qmp_error_cannot_reuse_a_stale_image(self):
+        class Fake:
+            def __init__(self, port):
+                pass
+
+            def cmd(self, name, **args):
+                return {"return": {}} if name == "ok" else {"error": {}}
+
+        q = checked_qmp(Fake, 1)
+        self.assertIn("return", q.cmd("ok"))
+        with self.assertRaisesRegex(RuntimeError, "screendump"):
+            q.cmd("screendump", filename="example")
+        with self.assertRaisesRegex(RuntimeError, "input-send-event"):
+            q.cmd("input-send-event", events=[])
+
+    def test_failed_termination_cannot_count_as_fast_launch(self):
+        samples = [dict(app="a", appeared=t, settled=t, cpu_s=t, terminate_error=failed)
+                   for t, failed in [(0.1, True), (1.5, False)]]
+        row = dict(mode="stock", launch=samples, scroll=dict(input_events=40, guest=None, window=None))
+        out = summary([row])["stock"]
+        self.assertEqual(out["apps"]["a"], {"appearances": 1, "median_s": 1.5})
+        self.assertEqual(out["appeared"], 1.5)
+        self.assertEqual(out["terminate_errors"], 1)
+        self.assertEqual(out["scroll_events"], 40)
+
     def test_scrolling_excludes_idle_carry_but_keeps_real_stalls(self):
         report = module("report", HERE.parent / "graphics" / "report.py")
         def interval(rate, gap):

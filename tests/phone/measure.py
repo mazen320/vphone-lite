@@ -55,6 +55,18 @@ if ($ports -notcontains [int]$env:LITE_QMP -or $ports -notcontains [int]$env:LIT
     return state
 
 
+def checked_qmp(base, port):
+    # The upstream helper returns QMP errors as dictionaries. In particular,
+    # a failed screendump must not leave us measuring the previous sample.
+    class Checked(base):
+        def cmd(self, name, **args):
+            reply = super().cmd(name, **args)
+            if "return" not in reply or "error" in reply:
+                raise RuntimeError(f"QMP {name} failed")
+            return reply
+    return Checked(port)
+
+
 def active_scroll(report, source, old, end):
     # The renderer carries its last frame timestamp across reporting periods.
     # The first frame after a static screen can close a multi-second idle gap.
@@ -139,12 +151,19 @@ def summary(rows):
         group = [r for r in rows if r["mode"] == mode]
         launch = [v for r in group for v in r["launch"]]
         metrics = {"rounds": len(group), "launches": len(launch)}
-        metrics["terminate_errors"] = sum(bool(v.get("terminate_error")) for v in launch)
+        valid = [v for v in launch if not v.get("terminate_error")]
+        metrics["terminate_errors"] = len(launch) - len(valid)
+        metrics["scroll_events"] = med([r["scroll"]["input_events"] for r in group if "input_events" in r["scroll"]])
         metrics["scroll_cores"] = med([r["scroll"]["cores"] for r in group if "cores" in r["scroll"]])
         for k in ("appeared", "settled", "cpu_s"):
-            values = [v[k] for v in launch if v[k] >= 0]
+            values = [v[k] for v in valid if v[k] >= 0]
             metrics[k] = med(values)
             metrics[k+"_missing"] = len(launch) - len(values)
+        metrics["apps"] = {}
+        for bundle in sorted({v["app"] for v in launch if "app" in v}):
+            observations = [v for v in valid if v.get("app") == bundle and v["appeared"] >= 0]
+            metrics["apps"][bundle] = dict(appearances=len(observations),
+                                            median_s=med([v["appeared"] for v in observations]))
         for side in ("guest", "window"):
             for name in ("mean_fps", "p95_interval_max_gap_ms", "lowest_fps"):
                 metrics[side+"_"+name] = med([r["scroll"][side][name] for r in group
@@ -176,7 +195,7 @@ def main():
     report = module("report", HERE.parent / "graphics" / "report.py")
     bench = sys.modules["bench"]
     socket.setdefaulttimeout(60)
-    q = bench.Qmp(int(state["Qmp"]))
+    q = checked_qmp(bench.Qmp, int(state["Qmp"]))
     reply = q.cmd("query-status")
     if not reply.get("return", {}).get("running"):
         raise RuntimeError("The guest is not running.")

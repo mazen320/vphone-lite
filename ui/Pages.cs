@@ -142,7 +142,7 @@ namespace Lite {
             KV("Graphics",pc.Gpu);
             Add(T("Translation cache",13,Gray,true),16);
             var profile=Add(Select("Translation cache",new []{
-                "Automatic   ·   "+pc.CacheMiB/1024+" GiB for this session",
+                "Automatic   ·   Up to "+pc.CacheMiB/1024+" GiB for this session",
                 "Low memory   ·   2 GiB","Original   ·   Let vphone choose"},mode),6);
             profile.SelectionChanged+=(s,e)=>mode=profile.SelectedIndex;
             CheckBox branch=null, locality=null;
