@@ -17,7 +17,7 @@ fn compact_symbols(coff: &mut [u8]) -> io::Result<()> {
     let (symbols, strings) = coff.split_at_mut(STRINGS);
     check(strings[4..].starts_with(REMOVED), "Unexpected COFF strings")?;
     let delta = REMOVED.len() as u32;
-    for sym in symbols.chunks_exact_mut(18) {
+    for sym in symbols.as_chunks_mut::<18>().0 {
         check(sym[17] == 0, "Unexpected COFF auxiliary record")?;
         if sym[..4] == [0; 4] {
             let offset = u32::from_le_bytes(sym[4..8].try_into().unwrap());
