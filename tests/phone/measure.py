@@ -105,6 +105,22 @@ def scroll(bench, report, q, pid, log, duration):
     return data
 
 
+def storage_counts(q):
+    """Sum guest-facing block devices once. Never log names, paths or backing files."""
+    devices = q.cmd("query-blockstats")["return"]
+    if not devices:
+        return None
+    return {k: sum(d["stats"][k] for d in devices) for k in (
+        "rd_bytes", "wr_bytes", "rd_operations", "wr_operations", "flush_operations",
+        "rd_total_time_ns", "wr_total_time_ns", "flush_total_time_ns")}
+
+
+def storage_delta(before, after):
+    if not before or not after or any(after[k] < v for k, v in before.items()):
+        return None
+    return {k: after[k] - v for k, v in before.items()}
+
+
 def run(bench, report, q, pid, tmp, options):
     rpc = bench.vphoned.rpc
     rpc("screen.unlock")
@@ -116,15 +132,19 @@ def run(bench, report, q, pid, tmp, options):
         # so reopening a running app cannot look like a successful cold start.
         stop = bench.rpc("apps.terminate", {"bundle_id": bundle})
         time.sleep(2)
+        counters = storage_counts(q)
         result = bench.launch(q, tmp, bundle, pid=pid)
+        result["io"] = storage_delta(counters, storage_counts(q))
         result["terminate_error"] = isinstance(stop, dict) and "error" in stop
         launch.append(dict(app=bundle, **result))
-        print(bundle, result, flush=True)
+        print(bundle, {k: v for k, v in result.items() if k != "io"}, flush=True)
     bench.home()
     rpc("apps.launch", {"bundle_id": BUNDLES[0]})
     time.sleep(7)
     before = bench.screen_sample(q, tmp)
+    counters = storage_counts(q)
     frame = scroll(bench, report, q, pid, log, options.seconds)
+    frame["io"] = storage_delta(counters, storage_counts(q))
     after = bench.screen_sample(q, tmp)
     frame["changed_fraction"] = round(bench.changed_fraction(before, after), 4)
     print("Scroll", frame["guest"], "host window", frame["window"], flush=True)

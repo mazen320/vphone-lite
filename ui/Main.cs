@@ -35,6 +35,7 @@ namespace Lite {
         int model, mode;
         int graphics;
         bool statistics, branches, localCpu;
+        bool? cpuChoice;
         DispatcherTimer sessionTimer;
         CancellationTokenSource cancellation;
         readonly string[] models={"iPhone 16   ·   iOS 27.0.1","iPhone Duo   ·   iOS 27.1","iPad mini   ·   iPadOS 27.0.1"};

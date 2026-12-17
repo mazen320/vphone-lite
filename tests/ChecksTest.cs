@@ -107,6 +107,20 @@ public static class ChecksTest
     public static void Main()
     {
         TopologyTests();
+        var measured = new PcInfo { Cpu = "AMD Ryzen 9 9950X3D 16-Core Processor", Cores = 16, LargeCacheMask = 65535 };
+        Expect(Checks.PreferLargeCache(measured), "measured host");
+        measured.Cores = 8;
+        Expect(!Checks.PreferLargeCache(measured), "limited processor");
+        measured.Cores = 16;
+        measured.LargeCacheMask = 0xff;
+        Expect(!Checks.PreferLargeCache(measured), "SMT disabled");
+        measured.LargeCacheMask = 0;
+        Expect(!Checks.PreferLargeCache(measured), "unavailable group");
+        measured.LargeCacheMask = 65535;
+        foreach (string cpu in new[] { null, "AMD Ryzen 9 9950X3D2", "AMD Ryzen 9 7950X3D", "AMD Ryzen 9 9950X" }) {
+            measured.Cpu = cpu;
+            Expect(!Checks.PreferLargeCache(measured), "unmeasured processor");
+        }
         Expect(Checks.CacheBudget(16, 16000, 40000) == 2048, "16 GiB tier");
         Expect(Checks.CacheBudget(24, 22000, 40000) == 4096, "24 GiB tier");
         Expect(Checks.CacheBudget(32, 24000, 40000) == 6144, "32 GiB tier");

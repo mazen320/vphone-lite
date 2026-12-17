@@ -4,10 +4,23 @@ import os
 from topology import parse, candidate, topology
 from measure import checked_qmp, summary, translation_stats, active_scroll, module, HERE
 import io
+from measure import storage_counts, storage_delta
 from unittest.mock import Mock
 
 
 class Helpers(unittest.TestCase):
+    def test_storage_ignores_backing_layers_and_detects_resets(self):
+        q = Mock()
+        stats = dict(rd_bytes=42, wr_bytes=0, rd_operations=1, wr_operations=0, flush_operations=0,
+                     rd_total_time_ns=45000, wr_total_time_ns=0, flush_total_time_ns=0)
+        device = {"stats": stats, "parent": {"stats": stats}, "device": "private"}
+        q.cmd.return_value = {"return": [device, device]}
+        totals = storage_counts(q)
+        self.assertEqual(totals["rd_bytes"], 84)
+        self.assertEqual(storage_delta(stats, totals), stats)
+        self.assertIsNone(storage_delta(totals, stats))
+        self.assertIsNone(storage_delta(None, totals))
+
     def test_qmp_error_cannot_reuse_a_stale_image(self):
         class Fake:
             def __init__(self, port):

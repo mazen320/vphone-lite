@@ -125,7 +125,18 @@ namespace Lite
             return pc;
         }
 
-        // An opt-in candidate only. Never change the process or thread affinity here.
+        // Two crossover runs favored this layout. Other processors still
+        // get the manual option when the topology check finds a valid group.
+        public static bool PreferLargeCache(PcInfo pc)
+        {
+            int threads = 0;
+            for (ulong bits = unchecked((ulong)pc.LargeCacheMask); bits != 0; bits &= bits - 1) threads++;
+            return threads == 16 && pc.Cores == 16 &&
+                Regex.IsMatch(pc.Cpu ?? "", @"^AMD Ryzen 9 9950X3D(?: 16-Core Processor)?$",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        }
+
+        // Detect the group only. Never change the process or thread affinity here.
         public static long LargeCacheMask()
         {
             try

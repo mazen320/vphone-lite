@@ -147,10 +147,11 @@ namespace Lite {
             profile.SelectionChanged+=(s,e)=>mode=profile.SelectedIndex;
             CheckBox branch=null, locality=null;
             if(pc.LargeCacheMask!=0) {
+                localCpu=graphics!=2 && (cpuChoice ?? Checks.PreferLargeCache(pc));
                 locality=Add(new CheckBox{Content="Keep the phone on the CPU cores with more L3 cache",
                     ToolTip="Try this on processors with two unequal cache groups. Fewer cores may slow some apps.",
                     IsChecked=localCpu,IsEnabled=graphics!=2},10);
-                locality.Click+=(s,e)=>localCpu=locality.IsChecked==true;
+                locality.Click+=(s,e)=>cpuChoice=localCpu=locality.IsChecked==true;
             } else localCpu=false;
             if(rt.HasNative){
                 branch=Add(new CheckBox{Content="Try experimental ARM branch optimization",IsChecked=branches,IsEnabled=graphics!=2},10);
@@ -172,7 +173,7 @@ namespace Lite {
                 hint.Text=tips[graphics];
                 if(locality!=null) {
                     locality.IsEnabled=graphics!=2;
-                    if(graphics==2)locality.IsChecked=localCpu=false;
+                    locality.IsChecked=localCpu=graphics!=2 && (cpuChoice ?? Checks.PreferLargeCache(pc));
                 }
                 if(branch!=null) {
                     branch.IsEnabled=graphics!=2;
