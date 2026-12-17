@@ -49,8 +49,19 @@ def jit_info(child):
                     break
             if reply.get("id") != i or "return" not in reply:
                 raise RuntimeError(f"QMP query failed: {reply}")
-        child.stdin.write(b'{"execute":"quit"}\n')
+        # communicate() closes stdin. Keep the pipe open until QEMU consumes
+        # quit so a Windows pipe disconnect cannot discard the last command.
+        child.stdin.write(b'{"execute":"quit","id":2}\n')
         child.stdin.flush()
+        for line in child.stdout:
+            closing = json.loads(line)
+            if "event" in closing:
+                continue
+            if closing.get("id") != 2 or "return" not in closing:
+                raise RuntimeError(f"QMP shutdown failed: {closing}")
+            break
+        # QEMU may exit before sending the quit response. The caller checks
+        # its exit status and guest checksum even on that EOF path.
         _, err = child.communicate(timeout=10)
         return reply["return"], err
     finally:

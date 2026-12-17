@@ -6,6 +6,7 @@ on:
     paths:
       - 'native/*.patch'
       - 'native/*.sh'
+      - 'tests/tcg/*.py'
       - '.github/workflows/native.yml'
 permissions:
   contents: read
