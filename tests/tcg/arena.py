@@ -69,11 +69,11 @@ def jit_info(child):
         watchdog.join()
 
 
-def run(exe, cache, *, lazy=None, cpus=1, count=COUNT, records=True):
+def run(exe, cache, *, allocator=None, cpus=1, count=COUNT, records=True):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("VPHONE_", "QEMU_"))}
     env.update(BASE, VPHONE_TB_ARENA="1" if records else "0")
-    if lazy is not None:
-        env["VPHONE_LITE_LAZY_CODE"] = "1" if lazy else "0"
+    if allocator is not None:
+        env["VPHONE_LITE_LAZY_CODE"] = {"eager": "0", "lazy": "1", "trim": "trim"}[allocator]
     with tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
         (folder / "program.bin").write_bytes(program(count))
@@ -96,7 +96,7 @@ def run(exe, cache, *, lazy=None, cpus=1, count=COUNT, records=True):
                     except FileNotFoundError:
                         pass
                     time.sleep(0.05)
-                if lazy is None:
+                if allocator is None:
                     regions = reservations(child.pid)
                 else:
                     code = code_totals(cache, reservations(child.pid, code=True))
@@ -110,7 +110,7 @@ def run(exe, cache, *, lazy=None, cpus=1, count=COUNT, records=True):
     used, capacity = map(int, re.search(r"^gen code size\s+(\d+)/(\d+)", info, re.M).groups())
     blocks = int(re.search(r"^TB count\s+(\d+)", info, re.M)[1])
     flushes = int(re.search(r"^TB flush count\s+(\d+)", info, re.M)[1])
-    if lazy is not None:
+    if allocator is not None:
         return dict(blocks=blocks, code=used, capacity=capacity, flushes=flushes, **code)
     if not count <= blocks < count + 100 or flushes:
         raise RuntimeError(f"Unexpected JIT statistics: {blocks} records, {flushes} clears")

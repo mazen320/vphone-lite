@@ -41,10 +41,34 @@ def check(pair, cache, cpus, count, case):
         raise RuntimeError("Did not exercise a fresh region assignment")
 
 
+def check_reclaim(exe, runs, cache, cpus, count, last):
+    # Stop shortly after the last full clear. Calibrate against this exact
+    # binary so differences in generated block size do not hide reclamation.
+    tail = count - last["blocks"] + 1024
+    if not 1024 < tail <= count + 1024:
+        raise RuntimeError("Unexpected final block count")
+    pair = []
+    for mode in ("lazy", "trim"):
+        data = arena.run(exe, cache, allocator=mode, cpus=cpus, count=tail, records=False)
+        print("reclaim", cache, cpus, mode, data, flush=True)
+        pair.append(data)
+        runs.append(dict(case="reclaim", cache_mib=cache, cpus=cpus, checksum=tail, allocator=mode, **data))
+    kept, trimmed = pair
+    for key in ("capacity", "reserved", "flushes"):
+        if kept[key] != trimmed[key] or kept[key] != last[key]:
+            raise RuntimeError(f"Reclamation changed {key}")
+    body = 2 * MIB - 4096  # Four vCPUs, eight 2 MiB regions.
+    if (kept["committed"] != last["committed"] or
+            trimmed["executable"] != trimmed["committed"] or
+            trimmed["committed"] != cpus * body):
+        raise RuntimeError("Expected only the starting regions after a full clear")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("qemu", type=Path)
     p.add_argument("--out", type=Path)
+    p.add_argument("--trim", action="store_true", help="Also exercise decommit after multiple clears")
     args = p.parse_args()
     if args.out and args.out.exists():
         p.error("Choose a new output path")
@@ -59,14 +83,16 @@ def main():
     ]
     for case, cache, cpus, count in cases:
         pair = []
-        for lazy in (False, True):
+        for mode in ("eager", "lazy"):
             # Isolate code exhaustion from the separate metadata arena on reset.
-            data = arena.run(exe, cache, lazy=lazy, cpus=cpus, count=count, records=case != "reset")
-            print(case, cache, cpus, "lazy" if lazy else "eager", data, flush=True)
+            data = arena.run(exe, cache, allocator=mode, cpus=cpus, count=count, records=case != "reset")
+            print(case, cache, cpus, mode, data, flush=True)
             pair.append(data)
             result["runs"].append(dict(case=case, cache_mib=cache, cpus=cpus, checksum=count,
-                                       lazy=lazy, **data))
+                                       lazy=mode == "lazy", **data))
         check(pair, cache, cpus, count, case)
+        if args.trim and case == "reset":
+            check_reclaim(exe, result["runs"], cache, cpus, count, pair[1])
     if args.out:
         with args.out.open("x", encoding="ascii") as f:
             json.dump(result, f, indent=2)

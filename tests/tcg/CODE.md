@@ -19,10 +19,16 @@ All 12 [runs on the same x64 engine](results/code-commit.json) returned the expe
 
 The 16 MiB test grew to full capacity. Only the uncommitted guard pages account for the small remaining difference. Both modes passed an additional 1,268 ARM64 correctness checks per process with the 64 and 3,072 MiB settings. This checks translation results and cache behavior. The operating system refusing a later allocation under pressure remains untested.
 
+## Returning pages on a full clear
+
+A second experimental mode (`VPHONE_LITE_LAZY_CODE=trim`) releases the extra code regions only after all virtual CPUs have stopped for a full translation cache clear, the lookup trees are empty and all live contexts have returned to their starting regions. One Windows decommit operation preserves the reservation. If decommit fails, the committed prefix stays intact. The metadata arena retains its prior commitment. Later code growth still needs new commitments. This trades lower memory use between clears for possible pauses and extra page faults.
+
+To [check the result](results/reclaim.json), the test first runs 262,144 additions, then uses the remaining translated block count to stop the next pair shortly after the last clear. Each arm cleared the 16 MiB buffer nine times, ended with 1,024 blocks and passed the checksum. The retaining arm kept 15.969 MiB committed. The trimming arm needed only the four initial regions (7.984 MiB). This workload exercises repeated clears and subsequent code generation. It does not measure stutter during a clear.
+
 ## What changed
 
 - Each potential thread has a guaranteed starting region. The first contains the code generator prologue. Every region still ends with an inaccessible guard page.
-- A full translation cache clear reuses the committed prefix. This avoids paying again to grow the cache after every clear. It also means the initial reduction can disappear during normal use.
+- In mode `1`, a full translation cache clear reuses the committed prefix. This avoids paying again to grow the cache after every clear. It also means the initial reduction can disappear during normal use.
 - If Windows refuses a later commit, the allocator reports a full buffer without advancing its cursor. QEMU can recycle the committed capacity through a normal full clear. Failure to commit the initial regions is fatal at startup. Repeated failures could cause excessive clears.
 - The experiment defaults off. It requires Windows x64 with 4 KiB pages, ordinary page-aligned code memory, multiple translator threads and more regions than threads. Split write/execute mappings, large page requests and partial region recycling keep the ordinary allocator.
 
@@ -33,14 +39,14 @@ Follow the [native build instructions](../../native/README.md) in MSYS2 CLANG64.
 ```bash
 LITE_BUILD_LAZY_CODE=1 LITE_BUILD_FIXED_TLB=1 LITE_BUILD_STAGES=1 bash native/build-pair.sh .build/memory
 exe=.build/memory/candidate/qemu-system-aarch64.exe
-python -B tests/tcg/code_commit.py "$exe" --out .build/code.json
+python -B tests/tcg/code_commit.py "$exe" --trim --out .build/code.json
 python -B tests/tcg/bench.py "$exe" --profile lazy-code --cache 64 --rounds 1 --samples 2
 python -B tests/tcg/bench.py "$exe" --profile lazy-code --cache 3072 --rounds 1 --samples 2
 ```
 
 The [allocation check](code_commit.py) runs bare-metal ARM64 instructions twice per configuration, once with each allocator on the same binary. CPU 0 executes the checksum workload. The additional CPUs create the target region layout. Each run reads the guest result, the code buffer capacity and the allocation metadata. The reset case disables the separate records arena to force exhaustion of the code buffer itself. The two fallback cases use one thread or no spare regions.
 
-For a real phone, use the [developer test build](../frames/STAGES.md) with Compact, fixed lookup off, ordinary pages and a 2048 MiB cache. Set `$env:VPHONE_LITE_LAZY_CODE = '1'` in the launcher shell before startup. For the control, set it to `'0'`. Use a dedicated local phone. Start this command once the runtime reports the running phone and both ports are listening. Use a fresh filename each time.
+For a real phone, use the [developer test build](../frames/STAGES.md) with Compact, fixed lookup off, ordinary pages and a 2048 MiB cache. Set `$env:VPHONE_LITE_LAZY_CODE = '1'` in the launcher shell before startup. Use `'trim'` to return the extra regions at each full clear. For the control, set it to `'0'`. Use a dedicated local phone. Start this command once the runtime reports the running phone and both ports are listening. Use a fresh filename each time.
 
 ```powershell
 python -B tests/phone/pressure.py --vm 'F:\TestPhone' --out .build/boot-memory.csv --code-mib 2048 --seconds 220

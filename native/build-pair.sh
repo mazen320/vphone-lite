@@ -87,7 +87,7 @@ if [[ $fixed_tlb == 1 ]]; then
         --profile direct --cache 3072 --rounds 1 --samples 2
 fi
 if [[ $lazy_code == 1 ]]; then
-    python -B "$lite/tests/tcg/code_commit.py" candidate/qemu-system-aarch64.exe
+    python -B "$lite/tests/tcg/code_commit.py" candidate/qemu-system-aarch64.exe --trim
     python -B "$lite/tests/tcg/bench.py" candidate/qemu-system-aarch64.exe \
         --profile lazy-code --cache 64 --rounds 1 --samples 2
 fi

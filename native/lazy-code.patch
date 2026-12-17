@@ -1,7 +1,8 @@
 diff --git a/tcg/region.c b/tcg/region.c
+index 83679c0..83fb0b9 100644
 --- a/tcg/region.c
 +++ b/tcg/region.c
-@@ -76,6 +76,20 @@
+@@ -76,6 +76,21 @@ struct tcg_region_state {
  
  static struct tcg_region_state region;
  
@@ -15,14 +16,15 @@ diff --git a/tcg/region.c b/tcg/region.c
 +static struct {
 +    unsigned initial;       /* zero for the ordinary eager allocator */
 +    unsigned next_initial;  /* next dedicated thread region */
-+    size_t committed;       /* committed prefix, retained across full flushes */
++    size_t committed;       /* prefix whose code pages are committed */
++    bool trim;              /* decommit excess regions only on a full flush */
 +} lite_code;
 +#endif
 +
  /*
   * vphone-linux region recycling (VPHONE_TB_RECYCLE, accel/tcg/tb-maint.c):
   * the allocation sequence of each region, and the regions freed by a
-@@ -355,6 +369,26 @@
+@@ -355,6 +370,48 @@ static void tcg_region_bounds(size_t curr_region, void **pstart, void **pend)
      *pend = end;
  }
  
@@ -44,12 +46,34 @@ diff --git a/tcg/region.c b/tcg/region.c
 +    lite_code.committed++;
 +    return true;
 +}
++
++/* Full flush only. All CPUs are stopped, all TBs have been removed and
++ * every live translation context has been moved back to its initial region.
++ */
++static void lite_trim_regions(void)
++{
++    qemu_mutex_lock(&region.lock);
++    if (region.current == lite_code.initial &&
++        lite_code.committed > lite_code.initial) {
++        void *start, *end, *unused;
++
++        /* Use the actual last bound, including any extra alignment pages.
++         * Intervening guard pages are already reserved and stay that way.
++         */
++        tcg_region_bounds(lite_code.initial, &start, &unused);
++        tcg_region_bounds(lite_code.committed - 1, &unused, &end);
++        if (VirtualFree(start, end - start, MEM_DECOMMIT)) {
++            lite_code.committed = lite_code.initial;
++        }
++    }
++    qemu_mutex_unlock(&region.lock);
++}
 +#endif
 +
  static void tcg_region_assign(TCGContext *s, size_t curr_region)
  {
      void *start, *end;
-@@ -372,6 +406,12 @@
+@@ -372,6 +429,12 @@ static bool tcg_region_alloc__locked(TCGContext *s)
      size_t idx;
  
      if (region.current < region.n) {
@@ -62,7 +86,7 @@ diff --git a/tcg/region.c b/tcg/region.c
          idx = region.current++;
      } else if (vr_nfree) {
          idx = vr_free[--vr_nfree];
-@@ -510,7 +550,16 @@
+@@ -510,7 +573,16 @@ bool tcg_region_alloc(TCGContext *s)
   */
  static void tcg_region_initial_alloc__locked(TCGContext *s)
  {
@@ -80,7 +104,7 @@ diff --git a/tcg/region.c b/tcg/region.c
      assert(!err);
  }
  
-@@ -529,6 +578,13 @@
+@@ -529,6 +601,13 @@ void tcg_region_reset_all(void)
  
      qemu_mutex_lock(&region.lock);
      region.current = 0;
@@ -94,7 +118,19 @@ diff --git a/tcg/region.c b/tcg/region.c
      region.agg_size_full = 0;
      vr_nfree = 0;
  
-@@ -675,8 +731,14 @@
+@@ -540,6 +619,11 @@ void tcg_region_reset_all(void)
+ 
+     tcg_region_tree_reset_all();
+     tcg_tb_arena_reset();
++#ifdef LITE_LAZY_CODE
++    if (lite_code.trim) {
++        lite_trim_regions();
++    }
++#endif
+ }
+ 
+ static size_t tcg_n_regions(size_t tb_size, unsigned max_threads)
+@@ -675,8 +759,14 @@ static int alloc_code_gen_buffer(size_t size, int splitwx, Error **errp)
  
      buf = alloc_code_gen_buffer_large_pages(size);
      if (buf == NULL) {
@@ -111,7 +147,7 @@ diff --git a/tcg/region.c b/tcg/region.c
      }
      if (buf == NULL) {
          error_setg_win32(errp, GetLastError(),
-@@ -907,6 +969,25 @@
+@@ -907,6 +997,26 @@ void tcg_region_init(size_t tb_size, int splitwx, unsigned max_threads)
          tb_size = MAX_CODE_GEN_BUFFER_SIZE;
      }
  
@@ -125,11 +161,12 @@ diff --git a/tcg/region.c b/tcg/region.c
 +        const char *ab = getenv("VPHONE_AB_WHAT");
 +
 +        /* Also exclude a future switch to recycling by the A/B thread. */
-+        if (lazy && !strcmp(lazy, "1") &&
++        if (lazy && (!strcmp(lazy, "1") || !strcmp(lazy, "trim")) &&
 +            !(large && !strcmp(large, "1")) &&
 +            !(recycle && *recycle && *recycle != '0') &&
 +            !(ab && strstr(ab, "tb_recycle"))) {
 +            lite_code.initial = max_threads;
++            lite_code.trim = !strcmp(lazy, "trim");
 +            region.current = max_threads;
 +        }
 +    }
@@ -137,7 +174,7 @@ diff --git a/tcg/region.c b/tcg/region.c
      have_prot = alloc_code_gen_buffer(tb_size, splitwx, &error_fatal);
      assert(have_prot >= 0);
  
-@@ -968,6 +1049,16 @@
+@@ -968,6 +1078,16 @@ void tcg_region_init(size_t tb_size, int splitwx, unsigned max_threads)
      for (size_t i = 0, n = region.n; i < n; i++) {
          void *start, *end;
  
