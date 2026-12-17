@@ -26,11 +26,15 @@ namespace Lite {
                 Environment.SetEnvironmentVariable("APPDATA",rt.Root);
                 Environment.SetEnvironmentVariable("LITE_TEST_CAPTURE",capture);
                 var exe=System.Reflection.Assembly.GetExecutingAssembly().Location;
-                var args=rt.StartArgs(folder,true)+" -NoBar -Qemu "+Runtime.Quote(exe);
+                var args=rt.StartArgs(folder,true,4,true)+" -NoBar -Qemu "+Runtime.Quote(exe);
                 Runtime.Run(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),args,rt.Home,2048,delegate{},new LaunchSettings(2,true));
                 Expect(SpinWait.SpinUntil(()=>File.Exists(capture),10000),"Missing QEMU command capture");
                 string[] lines=File.ReadAllLines(capture);
                 Expect(lines.Contains("tcg,tb-size=2048"),"Cache size did not reach the launch command");
+                Expect(lines.Contains("4,maxcpus=5"),"CPU count did not reach QEMU");
+                int memory=Array.IndexOf(lines,"-m");
+                Expect(memory>=0 && lines[memory+1]=="4G" && lines.Contains("memory-backend-ram,id=ram0,size=4G,share=on"),
+                    "Guest RAM and graphics memory backend disagree");
                 Expect(lines.Contains("copy"),"Safe graphics did not reach the launch command");
                 Expect(lines.Contains("stats=1"),"Frame stats did not reach the launch command");
                 Expect(lines.Contains(folder.Replace('\\','/')+"/AVPBooter.vresearch1.bin"),"Wrong ROM path");
@@ -148,7 +152,7 @@ namespace Lite {
                 l.ShowReady(@"D:\Phones\iPhone 16",pc,18L<<30);
                 Render(l,"launch-restricted",932,645);
                 var body=(StackPanel)l.Win.FindName("Body");
-                Func<bool> memoryWarning=()=>body.Children.OfType<Border>().Select(b=>b.Child)
+                Func<bool> memoryWarning=()=>body.Children.OfType<Border>().Where(b=>b.Visibility==Visibility.Visible).Select(b=>b.Child)
                     .OfType<TextBlock>().Any(t=>t.Text.StartsWith("Memory is tight."));
                 Expect(!memoryWarning(),"Unexpected warning with enough RAM and unknown commit");
                 pc.RamGiB=16; pc.AvailableMiB=12000; pc.CommitFreeMiB=22000; pc.CacheMiB=2048;
@@ -158,6 +162,13 @@ namespace Lite {
                 Expect(body.Children.OfType<Button>().Last().IsEnabled,"Memory warning blocked launch");
                 var choices=body.Children.OfType<DockPanel>().SelectMany(row=>row.Children.OfType<ComboBox>()).ToArray();
                 Expect(choices.Length==(rt.HasNative?3:2),"CPU selector availability");
+                choices[0].SelectedIndex=3;
+                Expect(!memoryWarning(),"Stale warning after selecting smaller phone");
+                Expect(body.Children.OfType<Border>().Select(b=>b.Child).OfType<DockPanel>()
+                    .SelectMany(row=>row.Children.OfType<TextBlock>()).Any(t=>t.Text.StartsWith("4 GiB RAM")),"Stale phone memory");
+                Render(l,"launch-four-gib",932,645);
+                choices[0].SelectedIndex=0;
+                Expect(memoryWarning(),"Missing warning after returning to Automatic");
                 if(rt.HasNative){
                     var cpu=choices[1]; var graphics=choices[2];
                     Expect(cpu.SelectedIndex==0,"Start on original translator");
@@ -175,6 +186,8 @@ namespace Lite {
                 Expect(rt.StartArgs(@"C:\a b\foo",true).EndsWith(" -VM \"C:\\a b\\foo\" -Safe"),"Quoted path");
                 Expect(rt.StartArgs(@"C:\a b\foo",false,6).EndsWith(" -VM \"C:\\a b\\foo\" -Smp 6"),"Six-core CPU budget");
                 Expect(rt.StartArgs(@"C:\a b\foo",true,4).EndsWith(" -Safe -Smp 4"),"Restricted safe launch");
+                Expect(rt.StartArgs(@"C:\a b\foo",false,0,true).EndsWith(" -Mem 4G"),"Explicit smaller guest");
+                Expect(!rt.StartArgs(@"C:\a b\foo",false).Contains(" -Mem "),"Default guest memory changed");
                 Expect(!rt.StartArgs(@"C:\foo",false).Contains("-Smp"),"Keep upstream guest count");
                 bool invalidCount=false;
                 try {rt.StartArgs(@"C:\foo",false,1);} catch(ArgumentOutOfRangeException){invalidCount=true;}

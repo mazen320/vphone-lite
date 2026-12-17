@@ -102,8 +102,8 @@ namespace Lite {
             if(highlight) {b.Background=B("#F1FBF6");b.BorderBrush=B("#78BEA8");}
             return Add(b,12);
         }
-        void Banner(string message,bool warning=false) {
-            Add(new Border {Padding=new Thickness(14,10,14,10),CornerRadius=new CornerRadius(7),
+        Border Banner(string message,bool warning=false) {
+            return Add(new Border {Padding=new Thickness(14,10,14,10),CornerRadius=new CornerRadius(7),
                 Background=B(warning?"#FFF1D9":Light),Child=T(message,13,warning?Amber:Green)},14);
         }
         void Header(string section,string title,string note,Action returnTo) {
@@ -115,10 +115,12 @@ namespace Lite {
             Add(T(section,12,Green,true)); Add(T(title,30,Ink,true),6);
             if(note.Length!=0) Add(T(note,15,Gray),6);
         }
-        void KV(string label,string value) {
+        TextBlock KV(string label,string value) {
             var key=T(label,13,Gray);key.Width=110;key.VerticalAlignment=VerticalAlignment.Center;
-            var row=new DockPanel();row.Children.Add(key);row.Children.Add(T(value,14,Ink,true));
+            var field=T(value,14,Ink,true);
+            var row=new DockPanel();row.Children.Add(key);row.Children.Add(field);
             Add(new Border{Child=row,Padding=new Thickness(0,9,0,9),BorderBrush=B("#DFE7E4"),BorderThickness=new Thickness(0,0,0,1)});
+            return field;
         }
         void Space(int v){Add(new Border{Height=v});}
         internal void Home() {

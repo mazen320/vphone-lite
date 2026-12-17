@@ -15,7 +15,7 @@ On the Ryzen 9 9950X3D test PC, both builds reported 262,155 blocks and zero cle
 
 In separate comparisons against the previous native build, with experimental switches off, the mixed loop was 7.9% faster with a 64 MiB cache and 14.6% slower with a 3 GiB cache. Four alternating pairs per configuration with three timed samples per process were insufficient to establish a general speed improvement. Toolchain, process layout and host load can affect timings.
 
-## Earlier measurements
+## Measured results
 
 The [precise flags patch](../../native/precise-flags.patch) reduced the branch-heavy guards test from **12.305 to 10.157 ms** in one Windows x64 comparison. The candidate finished sooner in all eight pairs. The mixed workload took **34.235 to 35.345 ms**, a 3.2% regression, and finished sooner in only one pair. Keep this option experimental until a phone test establishes its effect on apps and scrolling.
 

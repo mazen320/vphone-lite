@@ -191,6 +191,9 @@ public static class ChecksTest
         Expect(Checks.MemoryTight(new PcInfo { AvailableMiB = 20000, CommitFreeMiB = 13823 }), "commit warning");
         Expect(Checks.MemoryTight(new PcInfo { AvailableMiB = 0 }), "zero available RAM is known");
         Expect(Checks.MemoryTight(new PcInfo { CommitFreeMiB = 0 }), "zero free commit is known");
+        Expect(!Checks.MemoryTight(new PcInfo { AvailableMiB = 9728, CommitFreeMiB = 9728 },true), "smaller phone estimate fits");
+        Expect(Checks.MemoryTight(new PcInfo { AvailableMiB = 9727, CommitFreeMiB = 20000 },true), "smaller phone RAM warning");
+        Expect(Checks.MemoryTight(new PcInfo { AvailableMiB = 20000, CommitFreeMiB = 9727 },true), "smaller phone commit warning");
         Expect(Checks.ParseWslMemory("[wsl2]\r\nmemory=12GB\r\n") == 12288, "WSL memory in GB");
         Expect(Checks.ParseWslMemory("[WSL2]\nMemory = 8704MB # note\n[other]\nmemory=5GB") == 8704, "WSL memory in MB");
         Expect(Checks.ParseWslMemory("[other]\nmemory=12GB") == -1, "wrong section");

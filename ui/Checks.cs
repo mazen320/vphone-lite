@@ -47,14 +47,16 @@ namespace Lite
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern uint GetCompressedFileSize(string path, out uint high);
 
-        // Estimate 8 GiB for the guest, 2 GiB for other work and up to
+        // Estimate 8 or 4 GiB for the guest, 2 GiB for other work and up to
         // 75% of the translation cache for its separate block records.
         const int MinimumCacheMiB = 2048;
-        static int LaunchEstimateMiB(int cacheMiB) { return 10240 + cacheMiB * 7 / 4; }
+        static int LaunchEstimateMiB(int cacheMiB, bool smallPhone=false) {
+            return (smallPhone ? 4096 : 8192) + 2048 + cacheMiB * 7 / 4;
+        }
 
-        internal static bool MemoryTight(PcInfo pc)
+        internal static bool MemoryTight(PcInfo pc,bool smallPhone=false)
         {
-            int floor = LaunchEstimateMiB(MinimumCacheMiB);
+            int floor = LaunchEstimateMiB(MinimumCacheMiB,smallPhone);
             return (pc.AvailableMiB >= 0 && pc.AvailableMiB < floor)
                 || (pc.CommitFreeMiB >= 0 && pc.CommitFreeMiB < floor);
         }

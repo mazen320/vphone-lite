@@ -149,13 +149,15 @@ namespace Lite {
         internal void ShowReady(string path,PcInfo pc,long bytes) {
             Header("PHONE FOLDER","Ready to launch",path,Home);
             Space(6);
-            KV("Phone","8 GiB RAM"+(pc.InheritedGuestLimit>0?"   ·   "+pc.InheritedGuestLimit+" CPUs":"")+
-                (bytes<0?"":String.Format("   ·   {0:0.0} GiB on disk",bytes/1073741824.0)));
+            string details=(pc.InheritedGuestLimit>0?"   ·   "+pc.InheritedGuestLimit+" CPUs":"")+
+                (bytes<0?"":String.Format("   ·   {0:0.0} GiB on disk",bytes/1073741824.0));
+            var phoneInfo=KV("Phone","");
             KV("Graphics",pc.Gpu);
-            var profile=LaunchChoice("Translation cache",new []{
-                "Automatic   ·   Up to "+pc.CacheMiB/1024+" GiB",
-                "Low memory   ·   2 GiB","Original   ·   Let vphone choose"},mode,14);
-            profile.SelectionChanged+=(s,e)=>mode=profile.SelectedIndex;
+            var profile=LaunchChoice("Memory profile",new []{
+                "Automatic   ·   Up to "+pc.CacheMiB/1024+" GiB cache",
+                "Low memory   ·   2 GiB cache","Original   ·   Let vphone choose",
+                "4 GiB phone   ·   2 GiB cache (test)"},mode,14);
+            profile.ToolTip="The test profile gives iOS half the usual memory. Some apps may close sooner. Change profiles after shutdown.";
             CheckBox locality=null;
             ComboBox cpu=null;
             if(pc.LargeCacheMask!=0) {
@@ -204,8 +206,19 @@ namespace Lite {
             };
             var check=Add(new CheckBox{Content="Show frame rates in this launcher",IsChecked=statistics,VerticalContentAlignment=VerticalAlignment.Center},14);
             check.Click+=(s,e)=>statistics=check.IsChecked==true;
-            if(Checks.MemoryTight(pc)) Banner(MemoryAdvice,true);
-            Add(Btn(rt.Installed?"Launch phone":"Download runtime (78.4 MiB) and launch",()=>Operate("launch",path,mode==2?0:mode==1?2048:pc.CacheMiB),true),16);
+            var warning=Banner(MemoryAdvice,true);
+            Action updateMemory=()=>{
+                phoneInfo.Text=(mode==3?"4":"8")+" GiB RAM"+details;
+                warning.Visibility=Checks.MemoryTight(pc,mode==3)?Visibility.Visible:Visibility.Collapsed;
+            };
+            profile.SelectionChanged+=(s,e)=>{
+                if(profile.SelectedIndex<0)return;
+                mode=profile.SelectedIndex;
+                updateMemory();
+            };
+            updateMemory();
+            Add(Btn(rt.Installed?"Launch phone":"Download runtime (78.4 MiB) and launch",()=>
+                Operate("launch",path,mode==2?0:mode==0?pc.CacheMiB:2048),true),16);
         }
     }
 }

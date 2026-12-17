@@ -18,9 +18,11 @@ A smaller Windows launcher for [vphone-windows](https://github.com/atomsprout/vp
 
 Shut down the phone before backing it up. Open **Open a phone folder** and select the folder containing `Disk.img`, `config.plist`, `ecid`, `nvram.bin` and the boot files. A disk image alone is insufficient. Choose a trusted local folder without square brackets. Review the graphics and memory settings, then launch. **WSL is unnecessary for this path.** The emulator will write to the selected phone.
 
-Leave the translation cache on **Automatic**. Lite checks free RAM and Windows commit headroom again just before launch. It picks a 2–8 GiB cache in 1 GiB steps up to the amount shown. **Low memory** selects 2 GiB. **Original** passes control back to vphone-windows. A small cache can cause pauses as translations are rebuilt. Shut down from the phone window before restarting Windows.
+Start with **Memory profile → Automatic**. Lite checks free RAM and Windows commit headroom again just before launch. It picks a 2–8 GiB translation cache in 1 GiB steps up to the amount shown. **Low memory** selects a 2 GiB cache. **Original** passes cache selection back to vphone-windows. All three keep the usual 8 GiB of guest RAM.
 
-If Lite warns about memory, close unused applications first. The warning appears when either available RAM or Windows commit headroom falls below the 13.5 GiB estimate for the smallest configuration. You can still launch. The estimate includes 8 GiB for iOS, 2 GiB of translated code, up to 1.5 GiB of block records and 2 GiB of margin.
+If Windows starts paging or memory is tight, shut down the phone and try **4 GiB phone · 2 GiB cache (test)**. It sets both guest memory and the graphics memory backend to 4 GiB for this launch. These share one allocation. Some apps may reload sooner. A small cache can also cause pauses as translations are rebuilt. Return to Automatic after shutdown if an app struggles. Shut down from the phone window before restarting Windows.
+
+The memory warning is advisory. It appears when available RAM or Windows commit headroom falls below the planning estimate of 13.5 GiB for the usual phone or 9.5 GiB for the smaller one. Each estimate allows for guest memory, 2 GiB of translated code, up to 1.5 GiB of block records and a 2 GiB margin. Actual usage varies. This experimental profile still needs testing on physical 16 GB PCs.
 
 ### Smoother scrolling and app switching
 
@@ -62,6 +64,8 @@ That saves **284 MiB (62.2%)** on the Windows runtime. These totals exclude the 
 **Phone copies.** Lite skips zero-filled 1 MiB blocks on sparse NTFS and checks the copy against SHA-256 before making the new phone available. When free space permits, it skips a preliminary full disk scan. [Synthetic copy measurements and limitations](maker/README.md#synthetic-transfer-check) are available.
 
 ## Emulator experiments
+
+See the [performance roadmap](ROADMAP.md) for the launch, frame pacing and 16 GB reliability goals, along with the evidence needed to verify them.
 
 The public ZIP uses the verified upstream emulator. [Build a native preview](native/README.md) to test the ARM64 translator and renderer changes individually. [Windows native checks](https://github.com/mazen320/vphone-lite/actions/workflows/native.yml) build both versions against the same source revisions.
 

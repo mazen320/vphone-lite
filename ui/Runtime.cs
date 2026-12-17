@@ -192,12 +192,13 @@ namespace Lite {
         static string Script(string path) {
             return "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + Quote(path);
         }
-        internal string StartArgs(string phone, bool safe, int guestLimit=0) {
+        internal string StartArgs(string phone, bool safe, int guestLimit=0, bool smallPhone=false) {
             if(guestLimit!=0 && (guestLimit<2 || guestLimit>7)) throw new ArgumentOutOfRangeException("guestLimit");
             return Script(Path.Combine(Home,"vphone.ps1"))+" -VM "+Quote(phone)+(safe?" -Safe":"")+
-                (guestLimit==0?"":" -Smp "+guestLimit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                (guestLimit==0?"":" -Smp "+guestLimit.ToString(System.Globalization.CultureInfo.InvariantCulture))+
+                (smallPhone?" -Mem 4G":"");
         }
-        internal void StartPhone(string phone,int cache,LaunchSettings session) {
+        internal void StartPhone(string phone,int cache,LaunchSettings session,bool smallPhone=false) {
             var error=Checks.CheckPhone(phone);
             if(!String.IsNullOrEmpty(error)) throw new IOException(error);
             // Keep the guest count and launch mask together. Upstream counts
@@ -205,7 +206,8 @@ namespace Lite {
             long mask;
             int limit=Checks.GuestCpuLimit(session.LocalCpu,out mask);
             if(limit<0) {mask=0;limit=0;}
-            string args=StartArgs(phone,session.Safe,limit);
+            string args=StartArgs(phone,session.Safe,limit,smallPhone);
+            if(smallPhone)cache=2048;
             if(session.Native) args+=" -Qemu "+Quote(NativePath());
             Run(PowerShell,args,Home,cache,delegate{},session,mask);
         }
