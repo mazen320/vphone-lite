@@ -128,6 +128,16 @@ class CompactCopyTests(unittest.TestCase):
         self.assertEqual(output.splitlines(), ['60','60','60','60','40','25'])
 
     @unittest.skipUnless(shutil.which("powershell.exe"), "Windows PowerShell required")
+    def test_missing_builder_does_not_remove_a_registration_or_files(self):
+        check = "Assert-LiteBuilderDisk $env:VPL_STAGE "
+        self.shell(check + "''", success=False)
+        for name in ("ext4.vhdx", "custom.vhdx"):
+            (self.stage / name).write_bytes(b"fixture")
+        self.shell(check + "''; " + check + "'custom.vhdx'")
+        self.shell(check + r"'..\ext4.vhdx'", success=False)
+        self.assertEqual((self.stage / "ext4.vhdx").read_bytes(), b"fixture")
+
+    @unittest.skipUnless(shutil.which("powershell.exe"), "Windows PowerShell required")
     def test_native_publish(self):
         (self.stage / "Disk.img").unlink()
         sparse = self.shell("New-LiteDisk (Join-Path $env:VPL_STAGE 'Disk.img')").strip() == "True"

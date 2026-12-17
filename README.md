@@ -67,6 +67,10 @@ Use Windows x64, Windows PowerShell 5.1, the built-in .NET Framework 4.8 compile
 
 The second command adds integration checks with a local installer. The ZIP and checksum appear in `dist`. [Windows CI](.github/workflows/windows.yml) also checks the compact emulator and runs the cache test with PowerShell 7. See the [verification plan](TESTING.md) for what remains.
 
+## Upstream updates
+
+The [daily upstream check](UPSTREAM.md) compares official releases, the app source, QEMU and both graphics projects. Changes require review before Lite adopts them. If a registered builder disk disappears, Lite reports the missing path and preserves the registration so a temporarily disconnected drive can be recovered.
+
 ## Credits and license
 
 This independent project builds on [atomsprout/vphone-windows](https://github.com/atomsprout/vphone-windows) and its contributors. The native Windows interface uses C# and WPF. The extraction and integrity engine uses Rust. The maker adapts upstream PowerShell and uses Python inside WSL.

@@ -1,6 +1,16 @@
 # vPhone Lite staging helpers. Windows PowerShell 5.1, no installed modules needed.
 $script:RequiredFiles = @('config.plist','ecid','nvram.bin','SEPStorage','OpenAVB.bin','OpenSEP.bin','gfx-res','gfx-res.3x','.create-state','Disk.img')
 $script:AllowedFiles = $script:RequiredFiles + @('.opengles-pending','vphone-lite.json')
+function Assert-LiteBuilderDisk([string]$Folder, [string]$FileName) {
+    if ([string]::IsNullOrWhiteSpace($FileName)) { $FileName = 'ext4.vhdx' }
+    if ($FileName -ne [IO.Path]::GetFileName($FileName) -or $FileName -notlike '*.vhdx') {
+        throw 'The registered WSL disk name is unexpected. Inspect the builder registration before continuing.'
+    }
+    $disk = [IO.Path]::Combine($Folder, $FileName)
+    if (-not [IO.File]::Exists($disk)) {
+        throw "The WSL builder disk is missing or inaccessible at $disk. Reconnect its drive or restore the disk and retry. The registration and your Windows phones were left untouched."
+    }
+}
 function Get-LiteBuilderBudget([string]$AllocatedKiB) {
     # Deduct only whole GiB of the selected model, retaining a 25 GiB restore margin.
     $count = 0L

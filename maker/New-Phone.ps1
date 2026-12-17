@@ -180,6 +180,7 @@ try {
     $ready = $false
     if ($registration) {
         Assert-LiteRegistration $registration
+        Assert-LiteBuilderDisk $WslFolder $registration.VhdFileName
         if (-not [IO.File]::Exists($ownerFile) -or [IO.File]::ReadAllText($ownerFile) -ne $registration.PSChildName) {
             throw "This $Distro was not created by vPhone Lite. It will not be used."
         }
