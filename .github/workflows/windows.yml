@@ -1,0 +1,42 @@
+name: Windows
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Rust
+        run: |
+          cargo fmt --manifest-path engine/Cargo.toml -- --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --locked --manifest-path engine/Cargo.toml --all-targets -- -D warnings
+      - name: Build, render and test
+        shell: powershell
+        run: .\build.ps1 -Test
+      - name: Check upstream runtime on a clean machine
+        if: github.event_name != 'pull_request'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sample = Join-Path $env:RUNNER_TEMP runtime.dat
+          curl.exe --fail --silent --show-error --location --retry 3 https://github.com/atomsprout/vphone-windows/releases/download/v0.5.43/vphone-windows-0.5.43-setup.exe --output $sample
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $sample).Hash -ne 'dc6c5340f27a72384820f8b55e79eabdeb1c2c66b4d3e6876924058861bcc363') { throw 'Release hash mismatch' }
+          Expand-Archive dist/vphone-lite-windows-x64.zip .build/package
+          & .\.build\Smoke.exe (Resolve-Path .build/package).Path $sample
+          if ($LASTEXITCODE) { throw 'Runtime integration failed' }
+          & .\.build\package\lite-engine.exe unpack $sample .build/runtime
+          if ($LASTEXITCODE) { throw 'Engine unpack failed' }
+          & .\.build\runtime\bin\qemu-system-aarch64.exe --version
+          if ($LASTEXITCODE) { throw 'Emulator version check failed' }
+          $machines = & .\.build\runtime\bin\qemu-system-aarch64.exe -machine help
+          if ($LASTEXITCODE -or -not ($machines -match 'vresearch101')) { throw 'Missing virtual phone machine' }
+          $machines | Select-String 'vresearch101'

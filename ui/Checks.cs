@@ -1,0 +1,321 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Management;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Xml;
+using Microsoft.Win32;
+
+namespace Lite
+{
+    public sealed class PcInfo
+    {
+        public string Cpu = "Unknown processor", Gpu = "Unknown graphics adapter", Wsl = "WSL unavailable";
+        public bool WslReady, Sparse;
+        public int RamGiB = -1, AvailableMiB = -1, CommitFreeMiB = -1, FreeGiB = -1, Cores = -1;
+        public int WslMemoryMiB = -1, CacheMiB = 2048;
+    }
+
+    // Advisory preflight. Inspect on a worker thread. Nothing here boots a distro or edits settings.
+    public static class Checks
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct Memory
+        {
+            public uint Length, Load;
+            public ulong Total, Available, CommitLimit, CommitFree, Virtual, FreeVirtual, Extended;
+        }
+        [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref Memory m);
+        [DllImport("kernel32.dll")] static extern bool GetLogicalProcessorInformationEx(int relation, IntPtr data, ref int bytes);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern bool GetVolumePathName(string path, StringBuilder volume, int length);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern bool GetVolumeInformation(string root, IntPtr name, int size, IntPtr serial,
+            IntPtr component, out uint flags, IntPtr format, int length);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern bool GetDiskFreeSpaceEx(string path, out ulong free, IntPtr total, IntPtr volumeFree);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetCompressedFileSize(string path, out uint high);
+
+        // Use only the existing 2/4/6/8 GiB tiers. Leave 8 GiB for the guest and
+        // 2 GiB for other work. Allow for records alongside the cache (up to 75%).
+        // A low result still uses the upstream minimum, not a promise that it fits.
+        public static int CacheBudget(int totalGiB, int availableMiB, int commitFreeMiB)
+        {
+            int cap = totalGiB >= 60 ? 8192 : totalGiB >= 30 ? 6144 : totalGiB >= 22 ? 4096 : 2048;
+            long headroom = (long)Math.Min(availableMiB, commitFreeMiB) - 10240;
+            while (cap > 2048 && cap * 7 / 4 > headroom) cap -= 2048;
+            return cap;
+        }
+
+        static int MiB(ulong bytes) { return (int)Math.Min((ulong)int.MaxValue, bytes >> 20); }
+
+        public static PcInfo Inspect(string destination, bool includeWsl = true)
+        {
+            PcInfo pc = new PcInfo();
+            Memory m = new Memory { Length = (uint)Marshal.SizeOf(typeof(Memory)) };
+            if (GlobalMemoryStatusEx(ref m))
+            {
+                pc.RamGiB = (int)Math.Round(m.Total / 1073741824d);
+                pc.AvailableMiB = MiB(m.Available);
+                pc.CommitFreeMiB = MiB(m.CommitFree);
+                // Use the unrounded total when applying the upstream tier thresholds.
+                pc.CacheMiB = CacheBudget((int)(m.Total >> 30), pc.AvailableMiB, pc.CommitFreeMiB);
+            }
+            try
+            {
+                string name = Registry.GetValue(@"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+                    "ProcessorNameString", null) as string;
+                if (!String.IsNullOrWhiteSpace(name)) pc.Cpu = Regex.Replace(name.Trim(), @"\s+", " ");
+            }
+            catch { }
+            try { pc.Cores = FastCores(); } catch { }
+            try
+            {
+                List<string> names = new List<string>();
+                using (ManagementObjectSearcher query = new ManagementObjectSearcher("SELECT Name FROM Win32_VideoController"))
+                {
+                    query.Options.Timeout = TimeSpan.FromSeconds(2);
+                    using (ManagementObjectCollection cards = query.Get())
+                    foreach (ManagementObject card in cards) using (card)
+                    {
+                        string name = card["Name"] as string;
+                        if (!String.IsNullOrWhiteSpace(name) && !names.Contains(name)) names.Add(name);
+                    }
+                }
+                if (names.Count > 0) pc.Gpu = String.Join(", ", names);
+            }
+            catch { }
+            try { Storage(pc, destination); } catch { }
+            if (!includeWsl) return pc;
+            try
+            {
+                string settings = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".wslconfig");
+                if (File.Exists(settings)) pc.WslMemoryMiB = ParseWslMemory(ReadSmall(settings, 65536));
+            }
+            catch { }
+            try
+            {
+                string version = WslOutput("--version");
+                Match match = Regex.Match(version, @"\b\d+\.\d+\.\d+(?:\.\d+)?\b");
+                if (match.Success)
+                {
+                    pc.WslReady = WslOutput("--status").Length > 0;
+                    pc.Wsl = "WSL " + match.Value + (pc.WslReady ? "" : " (check status)");
+                }
+            }
+            catch { }
+            return pc;
+        }
+
+        // The upstream launcher gives the guest the highest efficiency class.
+        static int FastCores()
+        {
+            int length = 0;
+            GetLogicalProcessorInformationEx(0, IntPtr.Zero, ref length);
+            if (length <= 0) return -1;
+            IntPtr data = Marshal.AllocHGlobal(length);
+            try
+            {
+                if (!GetLogicalProcessorInformationEx(0, data, ref length)) return -1;
+                int best = -1, count = 0;
+                for (int pos = 0; pos < length; )
+                {
+                    if (length - pos < 32) return -1;
+                    int size = Marshal.ReadInt32(data, pos + 4);
+                    if (size < 32 || size > length - pos) return -1;
+                    int level = Marshal.ReadByte(data, pos + 9);
+                    if (level > best) { best = level; count = 0; }
+                    if (level == best) count++;
+                    pos += size;
+                }
+                return count;
+            }
+            finally { Marshal.FreeHGlobal(data); }
+        }
+
+        static void Storage(PcInfo pc, string destination)
+        {
+            if (String.IsNullOrWhiteSpace(destination)) return;
+            string path = Path.GetFullPath(destination);
+            if (!Local(path)) return;
+            DirectoryInfo current = new DirectoryInfo(path);
+            while (current != null && !current.Exists) current = current.Parent;
+            if (current == null) return;
+            ulong free;
+            if (GetDiskFreeSpaceEx(current.FullName, out free, IntPtr.Zero, IntPtr.Zero))
+                pc.FreeGiB = (int)Math.Min((ulong)int.MaxValue, free >> 30);
+            StringBuilder root = new StringBuilder(1024);
+            uint flags;
+            pc.Sparse = GetVolumePathName(current.FullName, root, root.Capacity)
+                && GetVolumeInformation(root.ToString(), IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero, out flags, IntPtr.Zero, 0)
+                && (flags & 0x40) != 0; // FILE_SUPPORTS_SPARSE_FILES
+        }
+
+        static bool Local(string path)
+        {
+            if (!Regex.IsMatch(path, @"^[A-Za-z]:\\")) return false;
+            DriveType type = new DriveInfo(path.Substring(0, 3)).DriveType;
+            return type == DriveType.Fixed || type == DriveType.Removable || type == DriveType.Ram;
+        }
+
+        public static long SizeOnDisk(string path)
+        {
+            try
+            {
+                if (!Local(Path.GetFullPath(path)) || !File.Exists(path)) return -1;
+                uint high, low = GetCompressedFileSize(path, out high);
+                if (low == UInt32.MaxValue && Marshal.GetLastWin32Error() != 0) return -1;
+                return ((long)high << 32) | low;
+            }
+            catch { return -1; }
+        }
+
+        // Never invoke a distro, ask for an update, or return raw console text to the UI.
+        static string WslOutput(string argument)
+        {
+            string exe = Path.Combine(Environment.SystemDirectory, "wsl.exe");
+            if (!File.Exists(exe)) return "";
+            using (Process process = new Process())
+            {
+                process.StartInfo = new ProcessStartInfo(exe, argument) {
+                    WorkingDirectory = Environment.SystemDirectory, CreateNoWindow = true, UseShellExecute = false,
+                    RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+                };
+                process.Start();
+                process.StandardInput.Close();
+                var stdout = process.StandardOutput.ReadToEndAsync();
+                var stderr = process.StandardError.ReadToEndAsync();
+                if (!process.WaitForExit(3000))
+                {
+                    process.Kill();
+                    return "";
+                }
+                if (process.ExitCode != 0 || !stdout.Wait(500) || !stderr.Wait(500)) return "";
+                // Windows WSL versions may write UTF-16 without a byte order mark.
+                return stdout.Result.Replace("\0", "").Trim();
+            }
+        }
+
+        internal static int ParseWslMemory(string ini)
+        {
+            bool inWsl = false;
+            int result = -1;
+            foreach (string raw in ini.Split('\n'))
+            {
+                string line = raw.Split('#', ';')[0].Trim();
+                if (line.StartsWith("[")) inWsl = line.Equals("[wsl2]", StringComparison.OrdinalIgnoreCase);
+                if (!inWsl) continue;
+                Match m = Regex.Match(line, @"^memory\s*=\s*(\d+)\s*(GB|MB)$", RegexOptions.IgnoreCase);
+                int number;
+                if (m.Success && Int32.TryParse(m.Groups[1].Value, out number) && number > 0)
+                {
+                    long value = (long)number * (m.Groups[2].Value.Equals("GB", StringComparison.OrdinalIgnoreCase) ? 1024 : 1);
+                    result = value > Int32.MaxValue ? -1 : (int)value;
+                }
+            }
+            return result;
+        }
+
+        static string ReadSmall(string path, int maximum)
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException();
+            using (FileStream stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (stream.Length > maximum) throw new InvalidDataException();
+                using (StreamReader reader = new StreamReader(stream, new UTF8Encoding(false, true)))
+                    return reader.ReadToEnd().Trim();
+            }
+        }
+
+        static bool Present(string folder, string name)
+        {
+            FileInfo file = new FileInfo(Path.Combine(folder, name));
+            return file.Exists && (file.Attributes & FileAttributes.ReparsePoint) == 0 && file.Length > 0;
+        }
+
+        static XmlElement Value(XmlElement dict, string key)
+        {
+            if (dict == null || dict.Name != "dict") throw new XmlException();
+            XmlElement result = null;
+            for (XmlNode p = dict.FirstChild; p != null; p = p.NextSibling)
+            {
+                if (p.Name != "key" || !(p.NextSibling is XmlElement)) throw new XmlException();
+                if (p.InnerText.Equals(key, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (result != null) throw new XmlException();
+                    result = (XmlElement)p.NextSibling;
+                }
+                p = p.NextSibling;
+            }
+            return result;
+        }
+
+        static bool ValidRom(string folder, XmlElement images, string key, string standard)
+        {
+            XmlElement entry = images == null ? null : Value(images, key);
+            if (entry != null && entry.Name != "string") return false;
+            string name = entry == null ? standard : entry.InnerText;
+            return Regex.IsMatch(name, @"\A[A-Za-z0-9][A-Za-z0-9._-]{0,254}\z")
+                && !name.EndsWith(".") && !Regex.IsMatch(name, @"^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|$)", RegexOptions.IgnoreCase)
+                && Present(folder, name);
+        }
+
+        static bool StorageMatches(XmlElement dict, string key, string filename)
+        {
+            XmlElement entry = Value(dict, key);
+            return entry == null || (entry.Name == "string" && entry.InnerText.Equals(filename, StringComparison.OrdinalIgnoreCase));
+        }
+
+        // Structural preflight only. An exported or manually prepared phone may lack maker markers.
+        public static string CheckPhone(string path)
+        {
+            if (String.IsNullOrWhiteSpace(path)) return "Select the phone folder containing Disk.img.";
+            try
+            {
+                path = Path.GetFullPath(path);
+                if (!Local(path) || !Directory.Exists(path)) return "Choose a phone folder on a connected local drive.";
+                if (path.IndexOfAny(new[] { '[', ']' }) >= 0) return "Choose a folder without square brackets in its path.";
+                if (Regex.IsMatch(new DirectoryInfo(path).Name, @"^\.vpl-[a-f0-9]{32}$", RegexOptions.IgnoreCase))
+                    return "This is a temporary setup folder. Choose the finished phone folder after verification.";
+                if (File.Exists(Path.Combine(path, ".vphone-copy-started")) && !File.Exists(Path.Combine(path, ".vphone-copy-done")))
+                    return "The copy did not finish. Resume setup in this folder before opening it.";
+                string state = Path.Combine(path, ".create-state");
+                if (File.Exists(state) && !Regex.IsMatch(ReadSmall(state, 65536), @"(?m)^cfw\r?$"))
+                    return "Phone setup did not finish. Resume setup before opening this folder.";
+                foreach (string file in new[] { "Disk.img", "nvram.bin", "ecid", "config.plist" })
+                    if (!Present(path, file)) return "Missing or empty " + file + ". Choose the folder with the complete phone files.";
+                if (!Regex.IsMatch(ReadSmall(Path.Combine(path, "ecid"), 256), @"\A(0[xX])?[0-9a-fA-F]{1,16}\z"))
+                    return "Invalid ecid file. Restore the original file for this phone.";
+                string res = Path.Combine(path, "gfx-res");
+                if (File.Exists(res) && !Regex.IsMatch(ReadSmall(res, 256), @"\A[0-9]{3,5}[xX][0-9]{3,5}\z"))
+                    return "Invalid gfx-res. Restore the original display size, for example 860x1864.";
+                XmlDocument plist = new XmlDocument { XmlResolver = null };
+                XmlReaderSettings settings = new XmlReaderSettings {
+                    DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, IgnoreWhitespace = true,
+                    IgnoreComments = true, IgnoreProcessingInstructions = true, MaxCharactersInDocument = 1048576
+                };
+                using (StringReader text = new StringReader(ReadSmall(Path.Combine(path, "config.plist"), 1048576)))
+                using (XmlReader reader = XmlReader.Create(text, settings)) plist.Load(reader);
+                XmlElement top = plist.DocumentElement;
+                if (top.Name != "plist" || top.ChildNodes.Count != 1) throw new XmlException();
+                XmlElement dict = top.FirstChild as XmlElement;
+                if (!StorageMatches(dict, "diskImage", "Disk.img") || !StorageMatches(dict, "nvramStorage", "nvram.bin")
+                    || !StorageMatches(dict, "sepStorage", "SEPStorage"))
+                    return "The storage names in config.plist do not match the Windows phone layout.";
+                if (Value(dict, "sepStorage") != null && !Present(path, "SEPStorage"))
+                    return "Missing or empty SEPStorage. Restore the original file for this phone.";
+                XmlElement images = Value(dict, "romImages");
+                if (!ValidRom(path, images, "avpBooter", "AVPBooter.vresearch1.bin")
+                    || !ValidRom(path, images, "avpSEPBooter", "AVPSEPBooter.vresearch1.bin"))
+                    return "Check both boot ROM files and the file names in config.plist.";
+                return null;
+            }
+            catch (XmlException) { return "Invalid config.plist. Restore the original phone configuration."; }
+            catch { return "Unable to read the phone files. Check the folder, file permissions and metadata."; }
+        }
+    }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "lite-engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+lzma-rust2 = { version = "0.26.1", default-features = false, features = ["std"] }
+sha2 = "0.11"
+
+[profile.release]
+opt-level = "s"
+strip = true
+lto = "thin"
+panic = "abort"

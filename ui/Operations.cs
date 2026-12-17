@@ -1,0 +1,118 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+
+namespace Lite {
+    internal sealed partial class Launcher {
+        TextBlock current, secondary;
+        ProgressBar bar;
+        Button cancel;
+        DispatcherTimer timer;
+        Stopwatch clock;
+
+        void Cancel() {
+            if(cancellation==null)return;
+            cancellation.Cancel();
+            if(making) File.WriteAllText(rt.Log+".cancel","");
+            cancel.IsEnabled=false;
+            current.Text="Stopping safely…";
+            secondary.Text="This can take a few minutes while setup closes.";
+        }
+        static string ReadTail(string path) {
+            try {
+                using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite)) {
+                    f.Position=Math.Max(0,f.Length-16384);
+                    using(var reader=new StreamReader(f,Encoding.UTF8))return reader.ReadToEnd();
+                }
+            } catch(IOException){return "";}
+        }
+        internal static string Latest(string log, string prefix) {
+            return log.Split('\n').Select(v=>v.Trim().TrimStart('\uFEFF')).LastOrDefault(v=>v.StartsWith(prefix,StringComparison.Ordinal));
+        }
+        void Tick() {
+            if(!busy || cancellation==null || cancellation.IsCancellationRequested)return;
+            if(making) {
+                string log=ReadTail(rt.Log);
+                string step=Latest(log,"STEP ");
+                if(step!=null)current.Text=step.Substring(5);
+                string msg=Latest(log,"PROGRESS ");
+                if(msg!=null && msg.Length<240)secondary.Text=msg.Substring(9);
+            }
+            if(clock.Elapsed.TotalSeconds>4)runtimeTag.Text="Elapsed   "+clock.Elapsed.ToString(@"hh\:mm\:ss");
+        }
+        void Status(string message,int percent) {
+            Win.Dispatcher.Invoke(()=>{
+                if(!busy || cancellation!=null && cancellation.IsCancellationRequested)return;
+                current.Text=message;bar.IsIndeterminate=percent<0;
+                if(percent>=0) {bar.Value=percent;secondary.Text=percent+"% of 78.4 MiB";}
+                else secondary.Text="Please keep this window open.";
+            });
+        }
+        internal async void Operate(string operation,string folder,int cache) {
+            if(busy) return;
+            string installer=local;local=null;
+            busy=true;making=false;
+            cancellation=new CancellationTokenSource();
+            var token=cancellation.Token;
+            Header("IN PROGRESS",operation=="make"?"Creating your phone":operation=="launch"?"Launching your phone":"Preparing the runtime",
+                operation=="make"?"Completed setup steps can be reused if you need to stop.":"Each application file is verified before use.",null);
+            current=Add(T("Preparing…",16,Ink,true),24);
+            bar=Add(new ProgressBar { Height=6,Foreground=B(Green),IsIndeterminate=true },14);
+            secondary=Add(T("Please keep this window open.",14,Gray),12);
+            cancel=Add(Btn("Cancel",Cancel),22);
+            if(operation=="make")Add(Btn("View setup log",()=>{ if(File.Exists(rt.Log))Open(rt.Log);else Alert("The maker has not started yet."); }),10);
+            timer=new DispatcherTimer {Interval=TimeSpan.FromSeconds(1)};
+            timer.Tick+=delegate{Tick();};
+            clock=Stopwatch.StartNew();timer.Start();
+            Exception error=null;
+            try {
+                await Task.Run(()=>rt.Ensure(installer,Status,token));
+                token.ThrowIfCancellationRequested();
+                if(operation=="make") {
+                    File.Delete(rt.Log+".cancel");
+                    making=true;
+                    Status("Starting setup",-1);
+                    await Task.Run(()=>rt.CreatePhone(folder,ids[model],build,delegate{}));
+                    string invalid=Checks.CheckPhone(folder);
+                    if(invalid!=null)throw new IOException(invalid);
+                    Save("builder",build); Save("setup"); target=null;
+                }
+                if(operation=="launch"){
+                    cancel.IsEnabled=false; Status("Starting the emulator",-1);
+                    await Task.Run(()=>rt.StartPhone(folder,cache,safe));
+                }
+                if(operation!="runtime"){ phone=folder; Save("phone",phone); }
+            } catch(Exception ex) { error=ex; }
+            finally {timer.Stop();busy=false;making=false;cancellation.Dispose();cancellation=null;}
+            if(error!=null) {
+                bool stopped=token.IsCancellationRequested;
+                Header("VPHONE LITE",stopped?"Operation stopped":"We couldn’t finish",
+                    stopped?"You can try again when you’re ready.":error.Message,Home);
+                if(operation=="make") {
+                    if(File.Exists(rt.Log))Add(Btn("View setup log",()=>Open(rt.Log)),16);
+                    Add(Btn("Review setup",Setup,true),12);
+                } else if(operation=="launch")Add(Btn("Review launch settings",()=>Review(folder),true),16);
+                else Add(Btn("Runtime options",RuntimePage,true),16);
+                return;
+            }
+            if(operation=="make"){Review(folder);return;}
+            if(operation=="runtime"){
+                Header("RUNTIME","Runtime verified","All 195 files passed the integrity check. You can open a phone or create one on this PC.",Home);
+                Space(14);KV("App files","172.3 MiB"); KV("Upstream","vphone-windows "+Runtime.Version);
+                Add(Btn("Continue",Home,true),22);return;
+            }
+            Header("PHONE SESSION","Launch requested","The phone opens in its own window. Its first boot can take several minutes. You can close this launcher.",Home);
+            Space(14);KV("Home screen","Ctrl + H"); KV("Pause or resume","Ctrl + P");KV("Lock or wake","Ctrl + L");
+            Banner("Use Phone → Shut down in the phone window before restarting your PC.");
+            Add(Btn("Open phone folder",()=>Open(folder)),16);
+        }
+    }
+}

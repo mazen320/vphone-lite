@@ -1,0 +1,62 @@
+# Windows PowerShell 5.1 and the .NET Framework compiler shipped with Windows.
+[CmdletBinding()]
+param([switch]$Test, [switch]$Preview, [string]$Installer, [switch]$SkipRust)
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath $PSScriptRoot
+$framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+$csc = Join-Path $framework 'csc.exe'
+$refs = @('/nologo','/target:exe','/platform:x64','/optimize+','/warnaserror+','/codepage:65001','/r:System.Management.dll','/r:System.Xaml.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll')
+foreach ($lib in 'PresentationCore','PresentationFramework','WindowsBase') { $refs += "/r:$framework\WPF\$lib.dll" }
+$src = @(Get-ChildItem -LiteralPath ui -File -Filter '*.cs' | ForEach-Object { $_.FullName })
+function Assert-Success([string]$Step) { if ($LASTEXITCODE -ne 0) { throw "$Step failed ($LASTEXITCODE)" } }
+$work = Join-Path $PSScriptRoot '.build'
+$dist = Join-Path $PSScriptRoot 'dist'
+$release = Join-Path $work ('pack-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $work,$dist,$release,"$release\maker" -Force | Out-Null
+& $csc @refs /out:.build\Icon.exe tests\Icon.cs
+Assert-Success 'Icon compilation'
+& .\.build\Icon.exe
+Assert-Success 'Icon'
+$flags = @('/resource:ui\Shell.xaml,Shell.xaml','/win32manifest:ui\app.manifest','/win32icon:.build\Lite.ico')
+& $csc @refs @flags /target:winexe "/out:$release\VPhoneLite.exe" @src
+Assert-Success 'UI build'
+if (-not $SkipRust) {
+    $saved = $env:CARGO_ENCODED_RUSTFLAGS
+    try {
+        $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=/local"
+        cargo build --locked --release --manifest-path engine/Cargo.toml
+        Assert-Success 'Rust build'
+    } finally { $env:CARGO_ENCODED_RUSTFLAGS = $saved }
+}
+Copy-Item -LiteralPath engine\target\release\lite-engine.exe -Destination $release
+foreach ($file in 'New-Phone.ps1','Compact.ps1','copy_phone.py','LICENSE.upstream') {
+    Copy-Item -LiteralPath "maker\$file" -Destination "$release\maker"
+}
+foreach ($file in 'LICENSE','README.md','engine\THIRD_PARTY.txt') {
+    if(Test-Path -LiteralPath $file) { Copy-Item -LiteralPath $file -Destination $release }
+}
+if ($Preview -or $Test) {
+    & $csc @refs @flags /main:Lite.Smoke /out:.build\Smoke.exe @src tests\Smoke.cs
+    Assert-Success 'Smoke test build'
+    $sample=''
+    if ($Installer) { $sample=(Resolve-Path -LiteralPath $Installer).Path }
+    if ($sample) { & .\.build\Smoke.exe $release $sample } else { & .\.build\Smoke.exe $release }
+    Assert-Success 'Smoke tests'
+}
+if ($Test) {
+    & $csc @refs /out:.build\ChecksTest.exe ui\Checks.cs tests\ChecksTest.cs
+    Assert-Success 'Checks test build'
+    & .\.build\ChecksTest.exe
+    Assert-Success 'Platform checks'
+    python -B maker/test_copy_phone.py -v
+    Assert-Success 'Maker'
+    cargo test --locked --manifest-path engine/Cargo.toml
+    Assert-Success 'Engine'
+}
+$zip=Join-Path $dist 'vphone-lite-windows-x64.zip'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory($release,"$release.zip")
+Copy-Item -LiteralPath "$release.zip" -Destination $zip -Force
+(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() + '  vphone-lite-windows-x64.zip' | Set-Content -Encoding Ascii -LiteralPath "$zip.sha256"
+Write-Host "Built $zip"
+Write-Host "Unpacked build $release"
