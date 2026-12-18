@@ -28,6 +28,12 @@ With a 2 GiB cache, the planning estimates are 13.5 GiB for the usual phone and 
 
 The [developer engine](tests/phone/RECLAIM.md) can return unused translation memory to Windows. In four short matched boots, average physical memory use fell by 509 MiB. The public preview still uses the original engine. See the [frame timing study](tests/frames/FLOW.md) for results at different scroll positions.
 
+### If the phone window is black
+
+The window can be black before the Apple logo appears. Give the phone time to boot, especially on the first start. If the toolbar reports **Locked**, click the phone window and press **Ctrl + H** to unlock. **Ctrl + L** locks or wakes the phone.
+
+If the window stays black after boot, use **Phone → Shut down** and try **Safe graphics** on the next launch. [What we saw in the display tests](tests/frames/PACING.md#separate-visual-checks).
+
 ### Smoother scrolling and app switching
 
 Start with **Standard** graphics. Turn on **Show frame rates in this launcher** to see how often iOS updates its display, how often Windows presents a frame and the longest gap in the last interval. A still screen can show zero. Wait a few minutes after first boot for indexing to settle before comparing modes.

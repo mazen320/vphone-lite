@@ -2,7 +2,7 @@
 
 The [Vulkan layer](README.md) measures the start and end of each presentation call. This optional developer build adds nine markers in the host display path and optionally three more in the command reader. Both use the Windows performance counter. Compare markers inside each long gap to find which intervals warrant further profiling.
 
-See the [two-boot Settings results](FLOW.md) for timing breakdowns and remaining uncertainties.
+See the [two-boot Settings results](FLOW.md), [four-boot display command breakdown](COMMANDS.md) and [60 and 120 Hz measurements](PACING.md) for findings and limitations.
 
 ## Include display commands
 

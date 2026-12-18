@@ -1,6 +1,6 @@
 # Testing one ARM bit per branch
 
-**Keep this prototype off by default.** The change shrank generated code for two isolated branches. A dedicated branch loop often ran faster, with considerable variation across processes. It cannot predict the share of launch time spent on those instructions.
+**Keep this prototype off by default.** The change shrank generated code for two isolated branches. A dedicated branch loop often ran faster, with considerable variation across processes. The [four-boot iOS comparison](../phone/BITS.md) found no consistent launch benefit.
 
 ## Why this change
 

@@ -1,5 +1,11 @@
 # How to evaluate vphone lite
 
+## Latest developer comparisons
+
+- [App launches with direct bit branches](tests/phone/BITS.md) covers Settings, Calendar and Notes with the same translator build and one switch varied.
+- [Display command timing](tests/frames/COMMANDS.md) breaks down gaps of at least 50 ms during 16 drags.
+- [First encodes at 60 and 120 Hz](tests/frames/PACING.md) counts redraws and time between new-frame encodes. Physical display timing remains unmeasured.
+
 ## Hands-on validation
 
 On 17 December 2026 we created an iPhone 16 with iOS 27.0.1 on one Windows 11 PC. The dedicated Ubuntu 26.04 WSL 2 builder started on an HDD and moved to an NVMe drive before restore. The first restore lost its virtual USB connection during sealing. The retry succeeded. The builder completed through step 5 with v0.5.43. Step 6 used the updated v0.5.50 tools and a fix for the upstream builder's implicit iPhone 16 model. A clean start-to-finish v0.5.50 build still needs testing.
