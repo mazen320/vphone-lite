@@ -1,12 +1,14 @@
 # Test a game on vphone lite
 
-Start an unlocked, dedicated test phone. Use only your own games or builds you have permission to run. Keep game files, saves, phone images and screenshots out of the public checkout. All measurements below use Preview 5 on one Windows PC.
+Start an unlocked, dedicated test phone. Use only your own games or builds you have permission to run. Keep game files, saves, phone images and screenshots out of the public checkout.
 
 ## Native iOS
 
 With the phone ready, press **Ctrl + I** and choose an unencrypted ARM64 iOS device IPA. App Store downloads and simulator builds are unsuitable. Follow the [upstream install guide](https://github.com/atomsprout/vphone-windows/blob/v0.5.50/docs/guide/install-apps.md). Installation alone cannot establish game compatibility.
 
 [Orbit](Orbit/README.md) is an original single-tap game with no external assets. It draws Core Animation layers. Use it to check native installation, input, scoring, refresh rate and pauses. Tap the rate control between rounds to request 60 or 120 Hz. A round lasts 24 seconds.
+
+[Preview 6 and upstream](Orbit/WINDOWS.md) both scored 20/20 in all measured rounds. See the per-boot results for input, timing and the longest gaps.
 
 ## Unity Web in Safari
 
@@ -29,6 +31,8 @@ The terminal prints numerical JSON arrays starting with server elapsed seconds, 
 - `no-webgl2`, `lost` and `error` report startup or rendering failures. A slow scene can still create a WebGL 2 context successfully.
 
 ## First Windows measurements
+
+These earlier runs used Preview 5.
 
 A Ryzen 9 9950X3D with 64 GB RAM, RTX 3080 and a 144 Hz monitor ran an iPhone 16 guest with iOS 27.0.1. The launcher used the original 0.5.50 translator, the larger L3 group, 8 GiB guest RAM, eight application CPUs plus SEP, a 2 GiB translation cache, standard graphics and the [Vulkan timing layer](../frames/README.md). The machine reported `860x1864@60` throughout. No change to the emulator display setting was needed for the higher app request.
 

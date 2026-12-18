@@ -36,7 +36,7 @@ The [developer engine](tests/phone/RECLAIM.md) can return unused translation mem
 
 ### Test a game
 
-On a running phone, press **Ctrl + I** to install a compatible unencrypted iOS device build that you own or have permission to test. For Unity Web builds, the [game testing guide](tests/games/README.md) includes a local Safari runner. It also includes Orbit, a small native game for checking touch input and 60 or 120 Hz timing. The tools live in the source checkout.
+On a running phone, press **Ctrl + I** to install a compatible unencrypted iOS device build that you own or have permission to test. For Unity Web builds, the [game testing guide](tests/games/README.md) includes a local Safari runner. It also includes Orbit, a small native game for checking touch input and 60 or 120 Hz timing. The tools live in the source checkout. See [how Orbit ran on Lite and upstream](tests/games/Orbit/WINDOWS.md).
 
 ### If the phone window is black
 

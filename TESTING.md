@@ -6,6 +6,8 @@ The [direct comparison](tests/phone/WINDOWS.md) tested the original upstream Win
 
 [Preview 6 testing](tests/frames/BOUNDARY.md) covers a smaller phone on the same PC and 120 short drag trials across the release and developer engines. Automatic now pauses when the final memory readings fall below the estimate. We checked that decision with simulated readings. A physical 16 GB PC remains untested.
 
+The [Orbit comparison](tests/games/Orbit/WINDOWS.md) checks the Preview 6 and upstream runtimes with the same timed inputs across four boots. It includes warm-ups and the longest pauses at the start and end of each measured round.
+
 ## Latest developer comparisons
 
 - [CPU activity when scrolling](tests/frames/RETURN.md) compares long and short drags that reach the same finger position at the same time.
