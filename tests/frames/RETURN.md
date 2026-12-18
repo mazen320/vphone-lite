@@ -4,6 +4,8 @@
 
 18 December 2026 · Ryzen 9 9950X3D · 64 GB · RTX 3080 · Windows 11 x64 · iPhone 16 · iOS 27.0.1 · 860 × 1864 at 60 Hz · Standard graphics · Preview 6 · 4 GiB phone · 2 GiB translation cache · 96 MiB L3 group
 
+The [follow-up with translation counters](BARRIERS.md) measures synchronization waits and generation of new code around the return.
+
 ## Matched return windows
 
 We repeated the [first-return experiment](BOUNDARY.md) with CPU counters. The two 840 ms paths reach the same finger position at the same time after touch-down. The shorter one begins with a 160 ms stationary hold. The columns show medians across eight trials. Gap is the worst complete interval between Vulkan presentation calls in the broader return window from the original test. The CPU columns use a fixed interval from 80 ms before to 40 ms after the scheduled return, including on smooth swipes.

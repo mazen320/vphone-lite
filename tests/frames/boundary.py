@@ -15,6 +15,7 @@ import activity
 import measure
 import presents
 import stages
+import translation
 from phases import Probe
 from tap import Pattern
 
@@ -79,6 +80,56 @@ def motion(q, slot, sample=None, now=time.perf_counter, sleep=time.sleep, leg=.5
         q.touch(.5, y, False)
 
 
+class TranslationMoves:
+    """Read the developer counters after each move, outside the input acknowledgement."""
+
+    def __init__(self, q, probe):
+        self.q = q
+        self.view = probe.translator
+        self.cpus = len(probe.threads)
+        self.samples = []
+        # Earlier VLT1 builds never populated barrier counters. Require at
+        # least one real barrier on an application CPU since the phone booted.
+        if not any(r[2] for r in translation.snapshot(self.view, self.cpus)[:-1]):
+            raise ValueError("No TLB barriers recorded since boot. Check the developer build and barrier mode.")
+
+    def touch(self, x, y, *button):
+        result = self.q.touch(x, y, *button)
+        if not button:
+            start = presents.ticks()
+            values = translation.snapshot(self.view, self.cpus)
+            self.samples.append((start, presents.ticks(), values))
+        return result
+
+
+def translation_windows(samples, begin, frequency, reference, gap, length):
+    """Bracket fixed windows and the actual worst queue interval with complete reads."""
+    def us(t):
+        return ((t - begin) * 1000000 + frequency // 2) // frequency
+
+    last = begin
+    for a, b, _ in samples:
+        if not last <= a <= b:
+            raise ValueError("Nonmonotonic translation snapshot")
+        last = b
+    row = {}
+    for name, start, stop in (("prior", reference - 200000, reference - 80000),
+                              ("return", reference - 80000, reference + 40000),
+                              ("worst", gap, gap + length)):
+        # The presentation timestamps are rounded to microseconds. Keep even
+        # the last counter before and the first counter after strictly outside.
+        left = next((s for s in reversed(samples) if us(s[1]) < start), None)
+        right = next((s for s in samples if us(s[0]) > stop), None)
+        if left is None or right is None:
+            raise ValueError("Translation snapshots do not bracket the window")
+        stats = translation.interval(left[2], right[2], frequency)
+        row[name + "_read_start_us"] = us(left[0])
+        row[name + "_read_end_us"] = us(right[1])
+        row.update({name + "_" + k: v for k, v in stats.items()})
+    row["max_snapshot_us"] = max(us(b) - us(a) for a, b, _ in samples)
+    return row
+
+
 def crossing(times, at):
     i = bisect_right(times, at)
     if not (0 < i < len(times)):
@@ -102,8 +153,9 @@ def window_activity(moves, begin, reference):
 
 
 def timing(q, pid, slot, leg, with_stages, delay=0, probe=None, capture=None, speed=False,
-           stores=False, irq=False):
+           stores=False, irq=False, translations=False):
     moves = activity.Moves(q, probe) if probe is not None else None
+    counters = TranslationMoves(moves, probe) if translations else None
     if with_stages:
         _, si = stages.header(stages.snapshot(pid))
     if stores:
@@ -114,7 +166,7 @@ def timing(q, pid, slot, leg, with_stages, delay=0, probe=None, capture=None, sp
     if moves is not None and moves.frequency != frequency:
         raise ValueError("Unexpected activity clock")
     begin = presents.ticks()
-    row = motion(moves or q, slot, leg=leg, delay=delay, speed=speed)
+    row = motion(counters or moves or q, slot, leg=leg, delay=delay, speed=speed)
     end = presents.ticks()
     data = presents.snapshot(pid)
     if with_stages:
@@ -154,6 +206,11 @@ def timing(q, pid, slot, leg, with_stages, delay=0, probe=None, capture=None, sp
         if len(moves.samples) != row["sent"]:
             raise ValueError("Incomplete move samples")
         row.update(window_activity(moves, begin, nominal))
+    if counters is not None:
+        if len(counters.samples) != row["sent"]:
+            raise ValueError("Incomplete translation samples")
+        row.update(translation_windows(counters.samples, begin, frequency, nominal,
+                                       row["queue_start_us"], row["queue_worst_us"]))
     return row
 
 
@@ -232,7 +289,7 @@ def run(args):
         time.sleep(1)
         if args.activity and measure.session(args.vm) != state:
             raise RuntimeError("Test phone changed")
-        with (Probe(pid, q) if args.activity else nullcontext()) as probe, \
+        with (Probe(pid, q, translations=args.translations) if args.activity else nullcontext()) as probe, \
                 tempfile.TemporaryDirectory(dir=args.out.parent) as folder, \
                 (args.fifo.open("x", encoding="ascii") if args.fifo else nullcontext()) as log, \
                 args.out.open("x", newline="", encoding="ascii") as stream:
@@ -255,7 +312,7 @@ def run(args):
                     row = shift(reference, motion(q, slot, sample, leg=leg, delay=delay, speed=args.speed))
                 else:
                     row = timing(q, pid, slot, leg, args.stages, delay, probe, capture, args.speed,
-                                 args.stores, args.irq)
+                                 args.stores, args.irq, args.translations)
                 if args.delay:
                     row = dict(lead_ms=round(1000 * delay), **row)
                 values = dict(trial=i, position=pos, turn_ms=round(1000 * (slot + lead) / HZ), **row)
@@ -287,6 +344,8 @@ if __name__ == "__main__":
     parser.add_argument("--stages", action="store_true", help="Add developer version 3 or 4 first encodes")
     parser.add_argument("--fifo", type=Path, help="Write private v4 FIFO timelines and block counters to new JSONL")
     parser.add_argument("--activity", action="store_true", help="Measure app CPU cycles and move acknowledgements around the nominal return")
+    parser.add_argument("--translations", action="store_true",
+                        help="Add completed translation and TLB barrier times to --activity")
     parser.add_argument("--stores", action="store_true", help="Include the optional graphics MMIO timing probe")
     parser.add_argument("--irq", action="store_true", help="Also capture virtual timer and graphics interrupts")
     sweep = parser.add_mutually_exclusive_group()
@@ -304,6 +363,8 @@ if __name__ == "__main__":
         if args.hold or args.fifo.exists() or args.fifo.suffix.lower() != ".jsonl":
             parser.error("Use --fifo with a timed sweep and a new .jsonl file")
         args.stages = True
+    if args.translations:
+        args.activity = True
     if args.activity and args.hold:
         parser.error("--activity requires a timed sweep without --hold")
     if args.out.exists() or args.out.suffix.lower() != ".csv":

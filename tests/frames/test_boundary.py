@@ -107,6 +107,58 @@ class Boundary(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "version 4"):
                 b.timing(None, 1, 51, .34, True, .16, capture={})
 
+    def test_translation_windows_use_complete_reads_and_separate_sep(self):
+        begin = 250
+        # A read touching an endpoint (720 ms or 780 ms) is not wholly outside.
+        def sample(t, i):
+            counters = ((i, 10*i, i, 80*i, i*30, 0, 0), (0, 0, i, 30*i, 0, 0, i),
+                        (i, 70*i, i, 99999*i, 0, 0, 0))
+            return begin + 1000*t, begin + 1000*t + 100, counters
+
+        points = [sample(t, i) for i, t in enumerate((599, 600, 719, 720, 730, 780, 781, 841))]
+        row = b.translation_windows(points, begin, 1000000, 800000, 720000, 60000)
+        self.assertEqual(row["prior_read_start_us"], 599000)
+        self.assertEqual(row["prior_read_end_us"], 730100)
+        self.assertEqual(row["return_read_start_us"], 719000)
+        self.assertEqual(row["return_read_end_us"], 841100)
+        self.assertEqual(row["worst_read_start_us"], 719000)
+        self.assertEqual(row["worst_read_end_us"], 781100)
+        self.assertEqual(row["worst_barriers"], 8)
+        self.assertEqual(row["worst_barrier_ms"], .44)
+        self.assertEqual(row["worst_busiest_barrier_ms"], .32)
+        self.assertEqual(row["worst_empty_polls"], 120)
+        self.assertEqual(row["worst_fallbacks"], 4)
+        self.assertEqual(row["worst_translation_ms"], .04)
+        self.assertEqual(row["worst_sep_translation_ms"], .28)
+        self.assertEqual(row["max_snapshot_us"], 100)
+        for bad in (points[1:], points[:-1], points[::-1], []):
+            with self.assertRaises(ValueError):
+                b.translation_windows(bad, begin, 1000000, 800000, 720000, 60000)
+        with self.assertRaises(ValueError):
+            b.translation_windows(points, begin, 1000000, 800000, 780000, 65000)
+
+    def test_translation_samples_only_moves_and_preserves_release(self):
+        from unittest.mock import Mock, call
+        probe = Mock(threads=(1, 2, 3), translator=42)
+        q = Mock()
+        with patch.object(b.translation, "snapshot", return_value=((0, 0, 1),) * 3):
+            moves = b.TranslationMoves(q, probe)
+        with (patch.object(b.presents, "ticks", side_effect=(500, 600)),
+              patch.object(b.translation, "snapshot", return_value=(123,)) as read):
+            moves.touch(.5, .7, True)
+            self.assertIs(moves.touch(.5, .5), q.touch.return_value)
+            moves.touch(.5, .5, False)
+        self.assertEqual(q.touch.call_args_list, [call(.5, .7, True), call(.5, .5), call(.5, .5, False)])
+        read.assert_called_once_with(42, 3)
+        self.assertEqual(moves.samples, [(500, 600, (123,))])
+
+    def test_translation_probe_rejects_absent_application_counters(self):
+        from unittest.mock import Mock
+        probe = Mock(threads=(1, 2, 3), translator=42)
+        with (patch.object(b.translation, "snapshot", return_value=((0, 0, 0), (0, 0, 0), (0, 0, 1))),
+              self.assertRaisesRegex(ValueError, "No TLB barriers")):
+            b.TranslationMoves(Mock(), probe)
+
     def test_controlled_distance(self):
         for slot in b.DISTANCES:
             q = Clock()
