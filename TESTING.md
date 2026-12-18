@@ -1,5 +1,9 @@
 # How to evaluate vphone lite
 
+## Windows packages
+
+The [direct comparison](tests/phone/WINDOWS.md) tested the original upstream Windows executable and the stripped runtime from Preview 4 with their default CPU placement. It also covers a separate boot using Preview 5's Automatic memory policy with simulated memory readings on the same 64 GB PC.
+
 ## Latest developer comparisons
 
 - [App launches with direct bit branches](tests/phone/BITS.md) covers Settings, Calendar and Notes with the same translator build and one switch varied.

@@ -127,6 +127,8 @@ The same mapping records application CPU time spent in the mode 2 TLB flush barr
 
 ## Confirm which emulator ran
 
+See [the same-PC Windows comparison](WINDOWS.md) for a complete example.
+
 Use a fresh boot per arm when comparing the unmodified upstream runtime with the Lite package. Keep the same host, VM, graphics settings and instrumentation. Alternate the boot order. Run this check outside timed sections because hashing the executable and reading JIT statistics take time.
 
 ```powershell

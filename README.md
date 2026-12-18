@@ -2,7 +2,7 @@
 
 A smaller Windows launcher for [vphone-windows](https://github.com/atomsprout/vphone-windows). Check your PC, open an existing virtual phone, or set up a new one with a guided installer.
 
-**[Download for Windows x64](https://github.com/mazen320/vphone-lite/releases/download/v0.2.0-preview.4/vphone-lite-windows-x64.zip)** · [Release notes and SHA-256](https://github.com/mazen320/vphone-lite/releases/tag/v0.2.0-preview.4) · [Windows tests](https://github.com/mazen320/vphone-lite/actions/workflows/windows.yml)
+**[Download for Windows x64](https://github.com/mazen320/vphone-lite/releases/download/v0.2.0-preview.5/vphone-lite-windows-x64.zip)** · [Release notes and SHA-256](https://github.com/mazen320/vphone-lite/releases/tag/v0.2.0-preview.5) · [Windows tests](https://github.com/mazen320/vphone-lite/actions/workflows/windows.yml)
 
 **Preview 0.2 is unsigned.** We created an iPhone 16 in WSL, booted iOS 27.0.1 and tested app launches and scrolling on one Windows 11 PC with a Ryzen 9 9950X3D and an RTX 3080. The first boot took about 11 minutes. [Test coverage and limits](TESTING.md). Back up your phone before trying the preview. No Apple software or phone image is included.
 
@@ -18,13 +18,19 @@ The launcher saves up to six recent folder paths locally. Choose a row to review
 
 Shut down the phone before backing it up. Drop a phone folder onto **Phones** or click **Open a phone folder**. Select the folder containing `Disk.img`, `config.plist`, `ecid`, `nvram.bin` and the boot files. A disk image alone is insufficient. Choose a trusted local folder without square brackets. Review the graphics and memory settings, then launch. **WSL is unnecessary for this path.** The emulator will write to the selected phone.
 
-Start with **Memory profile → Automatic**. Lite checks free RAM and Windows commit headroom again just before launch. It picks a 2–8 GiB translation cache in 1 GiB steps up to the amount shown. **Low memory** selects a 2 GiB cache. **Original** passes cache selection back to vphone-windows. All three keep the usual 8 GiB of guest RAM.
+Start with **Memory profile → Automatic**. Lite compares free RAM and the amount of memory Windows can still commit against the estimated launch budget. It chooses a 2–8 GiB translation cache in 1 GiB steps. On PCs with up to 16 GB of RAM, if both readings are available and either falls below the 13.5 GiB budget for an 8 GiB phone, Automatic selects a **4 GiB phone** with a 2 GiB cache. This smaller phone is experimental. Apps can reload sooner.
 
-If Windows starts paging or memory is tight, shut down the phone and try **4 GiB phone · 2 GiB cache (test)**. It sets both guest memory and the graphics memory backend to 4 GiB for this launch. These share one allocation. Some apps may reload sooner. A small cache can also cause pauses as translations are rebuilt. Return to Automatic after shutdown if an app struggles. Shut down from the phone window before restarting Windows.
+Check the phone size on the launch screen. Automatic checks memory again just before launch and can reduce either allocation. It never increases either beyond what you reviewed. The session page confirms which sizes Lite requested. If the selected profile still looks tight, close unused apps. Hover over the warning or focus **Memory profile** and press **F1** for the memory readings.
 
-The launcher warns when the selected profile may exceed available RAM or the memory Windows can still commit. Hover over the warning to compare both readings with the estimated budget. On a 16 GB PC, **Automatic** and **Low memory** can already use the same 2 GiB cache. In that case, only the smaller phone profile reduces the estimate further. Lite suggests a smaller profile only if both readings support it. Your selection stays in place.
+| Manual choice | Phone memory | Translation cache |
+| --- | ---: | ---: |
+| 8 GiB phone | 8 GiB | 2 GiB |
+| 4 GiB phone (test) | 4 GiB | 2 GiB |
+| Original | 8 GiB | Chosen by vphone-windows |
 
-With a 2 GiB cache, the planning estimates are 13.5 GiB for the usual phone and 9.5 GiB for the smaller one. Each includes guest memory, the translation cache, a block record allowance of 75% of the cache and a 2 GiB margin. Actual usage varies. [The first iOS trials](tests/phone/MEMORY.md) ran on a 64 GB PC. This experimental profile still needs testing on physical 16 GB PCs.
+An explicit choice stays in effect even under pressure. Shut the phone down before changing settings. The graphics memory backend shares the guest allocation. A smaller translation cache can introduce pauses when the emulator has to rebuild code.
+
+With a 2 GiB cache, Lite estimates 13.5 GiB for the usual phone and 9.5 GiB for the smaller one. Each estimate includes guest memory, the cache, an allowance of 75% of the cache for translation records and 2 GiB of headroom. Actual usage varies. The [iOS memory trials](tests/phone/MEMORY.md) ran on a 64 GB PC. Physical 16 GB testing is still needed.
 
 The [developer engine](tests/phone/RECLAIM.md) can return unused translation memory to Windows. In four short matched boots, average physical memory use fell by 509 MiB. The public preview still uses the original engine. See the [frame timing study](tests/frames/FLOW.md) for results at different scroll positions.
 
@@ -35,6 +41,8 @@ The window can be black before the Apple logo appears. Give the phone time to bo
 If the window stays black after boot, use **Phone → Shut down** and try **Safe graphics** on the next launch. [What we saw in the display tests](tests/frames/PACING.md#separate-visual-checks).
 
 ### Smoother scrolling and app switching
+
+In a [direct comparison with upstream](tests/phone/WINDOWS.md), Preview 4 took **19.3% less time** to show app content across six comparisons on the Ryzen 9 9950X3D. Scrolling within Settings showed far fewer long pauses away from the top of the list. Pauses near the top persisted. Both sides used 8 GiB guest RAM. Results depend on your PC and workload.
 
 Start with **Standard** graphics. Turn on **Show frame rates in this launcher** to see how often iOS updates its display, how often Windows presents a frame and the longest gap in the last interval. A still screen can show zero. Wait a few minutes after first boot for indexing to settle before comparing modes.
 
@@ -62,7 +70,7 @@ Starting creation installs a dedicated Ubuntu 26.04 distribution called `vphone-
 
 ## What gets smaller
 
-The launcher ZIP is about **230 KiB**. On first use it fetches the **78.4 MiB** Windows installer directly from upstream, unless you select a local copy. The Rust helper checks its SHA-256 and reads it as data. It removes debugging information from the emulator locally and verifies every resulting file before use. The other 194 application files are unchanged.
+The launcher ZIP is about **231 KiB**. On first use it fetches the **78.4 MiB** Windows installer directly from upstream, unless you select a local copy. The Rust helper checks its SHA-256 and reads it as data. It removes debugging information from the emulator locally and verifies every resulting file before use. The other 194 application files are unchanged.
 
 | Measured file sizes | Upstream 0.5.50 | Lite |
 | --- | ---: | ---: |
