@@ -284,6 +284,14 @@ class Helpers(unittest.TestCase):
             self.assertEqual(translation_stats(q)["page_pc"], enabled)
             q.cmd.return_value["return"] = q.cmd.return_value["return"].split("Lite side")[0]
 
+    def test_packed_pc_counts(self):
+        q = Mock()
+        q.cmd.return_value = {"return": "gen code size 123/268430336\r\nTB count 20\r\n"
+                              "TB flush count 0\r\nLite page PC 2\r\nLite page blocks 16\r\n"
+                              "Lite packed blocks 12\r\n"}
+        stats = translation_stats(q)
+        self.assertEqual((stats["page_pc"], stats["page_blocks"], stats["packed_blocks"]), (2, 16, 12))
+
     def test_arena_identification(self):
         records = module("records", HERE.parent / "tcg" / "records.py")
         capacity = 268430336

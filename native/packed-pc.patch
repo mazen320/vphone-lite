@@ -1,0 +1,155 @@
+diff --git a/include/exec/translation-block.h b/include/exec/translation-block.h
+--- a/include/exec/translation-block.h
++++ b/include/exec/translation-block.h
+@@ -51,5 +51,12 @@
+      * deposited into the "current" PC.
+      */
+-    vaddr pc;
++    union {
++        vaddr pc;
++#ifdef VPHONE_LITE_COMPACT_TB
++        /* CF_PCREL has no fixed virtual PC. Only page-aware AArch64
++         * blocks use these five 12-bit offsets, measured in words. */
++        uint64_t lite_targets;
++#endif
++    };
+ 
+     /*
+@@ -90,5 +97,6 @@
+     /* In existing alignment padding. Entry page offset + 1, or zero if
+      * this block needs the full PC at entry. Immutable after publication. */
+-    uint32_t lite_page_pc;
++    uint16_t lite_page_pc;
++    uint8_t lite_defer_mask;  /* An offset of zero is a valid destination. */
+ #endif
+ 
+diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
+--- a/accel/tcg/translate-all.c
++++ b/accel/tcg/translate-all.c
+@@ -536,4 +536,5 @@
+ #ifdef VPHONE_LITE_COMPACT_TB
+     tb->lite_page_pc = 0;
++    tb->lite_defer_mask = 0;
+ #endif
+     trace_translate_block(tb, s.pc, tb->tc.ptr);
+diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -779,4 +779,23 @@
+     *tb_exit = ret & TB_EXIT_MASK;
+ 
++#ifdef VPHONE_LITE_COMPACT_TB
++    /*
++     * On a miss, exit_tb returns the source and the actual slot index.
++     * Finish the PC before any tracing, dispatch or exception handling.
++     * Use the immutable translated offset even if another CPU has just
++     * changed the link or invalidated the block. Never use the link pointer.
++     * A null return and the interrupt exit do not name a taken slot.
++     */
++    extern int lite_a64_page_pc;
++    if (lite_a64_page_pc == 2 && last_tb &&
++        (unsigned)*tb_exit <= TB_EXIT_IDXMAX &&
++        (last_tb->lite_defer_mask & (1u << *tb_exit))) {
++        vaddr page = cpu->cc->get_pc(cpu) & TARGET_PAGE_MASK;
++        vaddr index = (last_tb->lite_targets >> (12 * *tb_exit)) & 0xfff;
++
++        cpu->cc->set_pc(cpu, page | (index << 2));
++    }
++#endif
++
+ #ifdef CONFIG_DEBUG_TCG
+     trace_exec_tb_exit(last_tb, *tb_exit);
+diff --git a/accel/tcg/tcg-stats.c b/accel/tcg/tcg-stats.c
+--- a/accel/tcg/tcg-stats.c
++++ b/accel/tcg/tcg-stats.c
+@@ -25,5 +25,5 @@
+ int lite_a64_reported_limit = -1;
+ bool lite_a64_linked_exits;
+-bool lite_a64_page_pc;
++int lite_a64_page_pc;
+ #endif
+ 
+@@ -114,4 +114,8 @@
+     size_t direct_jmp_count;
+     size_t direct_jmp2_count;
++#ifdef VPHONE_LITE_COMPACT_TB
++    size_t lite_page_blocks;
++    size_t lite_packed_blocks;
++#endif
+     size_t cross_page;
+ };
+@@ -123,4 +127,8 @@
+ 
+     tst->nb_tbs++;
++#ifdef VPHONE_LITE_COMPACT_TB
++    tst->lite_page_blocks += tb->lite_page_pc != 0;
++    tst->lite_packed_blocks += tb->lite_defer_mask != 0;
++#endif
+     tst->host_size += tb->tc.size;
+     tst->target_size += tb->size;
+@@ -199,4 +207,6 @@
+                                lite_a64_linked_exits);
+         g_string_append_printf(buf, "Lite page PC        %d\n", lite_a64_page_pc);
++        g_string_append_printf(buf, "Lite page blocks    %zu\n", tst.lite_page_blocks);
++        g_string_append_printf(buf, "Lite packed blocks  %zu\n", tst.lite_packed_blocks);
+     }
+ #endif
+diff --git a/target/arm/tcg/translate-a64.c b/target/arm/tcg/translate-a64.c
+--- a/target/arm/tcg/translate-a64.c
++++ b/target/arm/tcg/translate-a64.c
+@@ -33,5 +33,5 @@
+ static TCGv_i64 cpu_pc;
+ #ifdef VPHONE_LITE_COMPACT_TB
+-extern bool lite_a64_page_pc;
++extern int lite_a64_page_pc;
+ #endif
+ static bool lite_split_enabled;
+@@ -114,5 +114,9 @@
+ #if !defined(CONFIG_PLUGIN)
+     const char *page_pc = getenv("VPHONE_LITE_PAGE_PC");
+-    lite_a64_page_pc = page_pc && !strcmp(page_pc, "1");
++    if (page_pc && !strcmp(page_pc, "packed")) {
++        lite_a64_page_pc = 2;
++    } else {
++        lite_a64_page_pc = page_pc && !strcmp(page_pc, "1");
++    }
+ #endif
+     lite_a64_reported_limit = vphone_side_limit;
+@@ -1377,5 +1381,21 @@
+         } else {
+             tcg_gen_goto_tb(n);
+-            gen_a64_update_pc(s, diff);
++#if defined(VPHONE_LITE_COMPACT_TB) && !defined(CONFIG_USER_ONLY)
++            if (lite_page_entry(s) && lite_a64_page_pc == 2) {
++                TranslationBlock *tb = s->base.tb;
++                target_ulong dest = s->pc_curr + diff;
++                unsigned index = (dest & ~TARGET_PAGE_MASK) >> 2;
++
++                QEMU_BUILD_BUG_ON(TB_JMP_SLOTS * 12 > 64);
++                tcg_debug_assert((dest & 3) == 0 && index < 4096);
++                tcg_debug_assert(!(tb->lite_defer_mask & (1u << n)));
++                tb->lite_targets |= (uint64_t)index << (12 * n);
++                tb->lite_defer_mask |= 1u << n;
++                s->pc_save = dest;
++            } else
++#endif
++            {
++                gen_a64_update_pc(s, diff);
++            }
+         }
+         tcg_gen_exit_tb(s->base.tb, n);
+@@ -13707,8 +13727,13 @@
+     /* Start with ordinary single-page EL0 execution. Special modes retain
+      * full PC updates, including guarded entry checks that read env->pc. */
+-    if (lite_a64_page_pc && dc->user && !dc->ss_active &&
++    /* Also reset on an in-place long-block retry before emission. */
++    dcbase->tb->lite_page_pc = 0;
++    dcbase->tb->lite_defer_mask = 0;
++    if (lite_a64_page_pc && TARGET_PAGE_BITS <= 14 &&
++        dc->user && !dc->ss_active &&
+         !dc->btype && !dc->guarded && !(dcbase->pc_first & 3) &&
+         dcbase->host_addr[0] && tb_page_addr0(dcbase->tb) != -1 &&
+         (tb_cflags(dcbase->tb) & ~(CF_CLUSTER_MASK | CF_PARALLEL)) == CF_PCREL) {
++        dcbase->tb->lite_targets = 0;
+         dcbase->tb->lite_page_pc = (dcbase->pc_first & ~TARGET_PAGE_MASK) + 1;
+     }

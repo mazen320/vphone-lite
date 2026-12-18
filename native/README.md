@@ -8,6 +8,7 @@ The default Lite package keeps the verified upstream executable. This directory 
 | [Longer ARM64 blocks](longer-blocks.patch) | `VPHONE_LITE_SIDE_EXITS=4` or `5` with `VPHONE_LONG_TB=3` | Reuse unclaimed terminal jump slots for extra forward branches. [Checks and measurements](../tests/tcg/LONGER.md). |
 | [Preserve direct jumps](linked-exits.patch) | Add `VPHONE_LITE_LINKED_EXITS=1` to the five-exit experiment | Retry with three exits if an extra exit would lose a direct or checked link. Test builds only, disabled for plugins. |
 | [Same-page PC](page-pc.patch) | `VPHONE_LITE_PAGE_PC=1` | Skip redundant program-counter updates on linked user-mode jumps. See [checks and timings](../tests/tcg/ENTRY.md). |
+| [Packed exits](packed-pc.patch) | `VPHONE_LITE_PAGE_PC=packed` | Move the fallback PC calculation into the dispatcher and store five offsets in an unused field. [Size and timing checks](../tests/tcg/ENTRY.md#packed-exits). |
 | [Interrupt poll](fold-poll.patch) | `VPHONE_LITE_FOLD_POLL=1` | Compare the interrupt counter directly in memory on x64. Preserve every interrupt check. |
 | [Indirect call cache](dispatch-cache.patch) | `VPHONE_LITE_DISPATCH=1` | After a single-target cache mismatch, check a small per-CPU table for a previously verified destination. |
 | [Single-bit branches](bit-test.patch) | `VPHONE_LITE_BIT_TEST=1` | For ARM64 TBZ and TBNZ, let the Windows x64 backend test one bit directly. Preserve the original exit paths and guest flags. See the [checks](../tests/tcg/README.md#single-bit-branches). |

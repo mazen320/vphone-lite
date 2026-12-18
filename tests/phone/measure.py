@@ -296,9 +296,13 @@ def translation_stats(q, arena_pid=None):
     linked = re.search(r"^Lite linked exits[ \t]+([01])\r?$", text, re.M)
     if linked:
         stats["linked_exits"] = int(linked[1])
-    page = re.search(r"^Lite page PC[ \t]+([01])\r?$", text, re.M)
+    page = re.search(r"^Lite page PC[ \t]+([012])\r?$", text, re.M)
     if page:
         stats["page_pc"] = int(page[1])
+        for field in ("page", "packed"):
+            blocks = re.search(rf"^Lite {field} blocks[ \t]+(\d+)\r?$", text, re.M)
+            if blocks:
+                stats[field + "_blocks"] = int(blocks[1])
     if arena_pid is not None:
         records = module("records", HERE.parent / "tcg" / "records.py")
         stats["arena"] = records.arena_totals(stats["capacity"], records.reservations(arena_pid))

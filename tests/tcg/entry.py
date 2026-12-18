@@ -112,25 +112,56 @@ def timing(q, uart):
     return [round(median(s), 4) for s in samples]
 
 
-def compare(exe, output):
+def translation_size(q, page):
+    """Read the aggregate only after timing, including the small EL1 driver."""
+    report = q.cmd("human-monitor-command", **{"command-line": "info jit"})["return"]
+
+    def value(name):
+        match = re.search(r"^" + re.escape(name) + r"[ \t]+(\d+)", report, re.M)
+        if not match:
+            raise RuntimeError(f"Missing {name} counter")
+        return int(match[1])
+
+    mode = {"0": 0, "1": 1, "packed": 2}[page]
+    active = value("Lite page blocks")
+    packed = value("Lite packed blocks")
+    if (value("Lite page PC") != mode or bool(active) != bool(mode)
+            or bool(packed) != (mode == 2) or packed > active
+            or value("TB record stride") != 256 or value("TB flush count") != 0):
+        raise RuntimeError("Unexpected PC mode, block counts or cache reset")
+    return [value("gen code size"), value("TB count"), active, packed]
+
+
+def compare(exe, output, packed=False):
+    modes = [("0", "0"), ("1", "0"), ("packed", "0")] if packed else [
+        ("0", "0"), ("0", "1"), ("1", "0"), ("1", "1")]
+    size_fields = ["used_bytes", "blocks", "page_blocks", "packed_blocks"] if packed else []
     with output.open("x", encoding="ascii", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
-        writer.writerow(["guards", "round", "page_pc", "fold_poll", "taken_ms", "fallthrough_ms"])
+        writer.writerow(["guards", "round", "page_pc", "fold_poll", "taken_ms",
+                         "fallthrough_ms", *size_fields])
         for size in (32, 256, 2048):
             sample = branch_image(size)
-            modes = ("00", "01", "10", "11")
             for i in range(4):
-                for mode in modes if i % 2 == 0 else reversed(modes):
-                    settings = {PC: mode[0], POLL: mode[1]}
-                    values = edge.with_guest(exe, sample, settings, timing, cache=64)
-                    writer.writerow([size, i + 1, *mode, *values])
-            print(f"Measured all four settings with {size} guards")
+                for page, poll in modes if i % 2 == 0 else reversed(modes):
+                    settings = {PC: page, POLL: poll}
+
+                    def trial(q, uart):
+                        times = timing(q, uart)
+                        if packed:
+                            times.extend(translation_size(q, page))
+                        return times
+
+                    values = edge.with_guest(exe, sample, settings, trial, cache=64)
+                    writer.writerow([size, i + 1, page, poll, *values])
+            print(f"Measured {len(modes)} settings with {size} guards")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--timings", type=Path, help="Also save synthetic branch timings in a new CSV")
+    parser.add_argument("--packed", action="store_true", help="Check packed exits and compare PC modes")
     args = parser.parse_args()
     exe = args.candidate.resolve(strict=True)
     normal, folded = (poll_sizes(exe, i) for i in (0, 1))
@@ -138,11 +169,14 @@ def main():
     if max(savings) != 4 or not set(savings) <= {0, 4}:
         raise RuntimeError(f"Unconfirmed poll folding, block sizes {normal} vs {folded}")
     print(f"Six x64 blocks (bytes) {normal} -> {folded}")
-    for page, fold in ((0, 0), (0, 1), (1, 0), (1, 1)):
+    settings = [(0, 0), (0, 1), (1, 0), (1, 1)]
+    if args.packed:
+        settings.extend([("packed", 0), ("packed", 1)])
+    for page, fold in settings:
         print(f"Page PC {page}, folded poll {fold}")
         edge.with_guest(exe, ring(), {PC: str(page), POLL: str(fold)}, interrupt, cache=64)
     if args.timings:
-        compare(exe, args.timings)
+        compare(exe, args.timings, args.packed)
 
 
 if __name__ == "__main__":

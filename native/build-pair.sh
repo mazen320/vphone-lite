@@ -60,7 +60,7 @@ if [[ $timing == 1 ]]; then cpu_patches+=(translation-time); fi
 if [[ $fixed_tlb == 1 ]]; then cpu_patches+=(fixed-tlb); fi
 if [[ $lazy_code == 1 ]]; then cpu_patches+=(lazy-code); fi
 if [[ $edges == 1 ]]; then cpu_patches+=(edge-coverage entry-census); fi
-cpu_patches+=(page-pc fold-poll)
+cpu_patches+=(page-pc fold-poll packed-pc)
 apply_cpu_patches() {
     local repo=$1 patch
     shift
@@ -98,9 +98,10 @@ python -B "$lite/tests/tcg/bit_test.py" reference/qemu-system-aarch64.exe \
     candidate/qemu-system-aarch64.exe --rounds 2 --samples 2
 python -B "$lite/tests/tcg/longer.py" reference/qemu-system-aarch64.exe \
     candidate/qemu-system-aarch64.exe --rounds 2 --samples 2 --remap --frequent --linked
-python -B "$lite/tests/tcg/entry.py" candidate/qemu-system-aarch64.exe
+python -B "$lite/tests/tcg/entry.py" candidate/qemu-system-aarch64.exe --packed
 for cache in 1 64 3072; do
     python -B "$lite/tests/tcg/page_pc.py" candidate/qemu-system-aarch64.exe --cache "$cache"
+    python -B "$lite/tests/tcg/page_pc.py" candidate/qemu-system-aarch64.exe --cache "$cache" --packed
     for mode in side4 side5 linked5 fold-poll; do
         python -B "$lite/tests/tcg/bench.py" candidate/qemu-system-aarch64.exe \
             --cache "$cache" --profile "$mode" --rounds 1 --samples 1

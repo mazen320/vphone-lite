@@ -1,8 +1,9 @@
 """Exercise linked A64 EL0 exits with shared code and distinct data at two live VAs.
 
-Run page_pc.py QEMU to check both settings in a patched executable. Use
-page_pc.py STOCK --reference-only for the fixture alone, or page_pc.py STOCK
-CANDIDATE to compare builds. No OS image, firmware, disk or guest NIC.
+Run page_pc.py QEMU to check both settings in a patched executable. Add
+--packed to check five same-page exits and a third setting. Use page_pc.py
+STOCK --reference-only for the fixture alone, or page_pc.py STOCK CANDIDATE
+to compare builds. No OS image, firmware, disk or guest NIC.
 """
 import argparse
 from pathlib import Path
@@ -23,11 +24,15 @@ LEAF = 0x280
 # Keep the first side exit and both terminal edges inside the first 4 KiB.
 # Other guards cross 4 KiB boundaries inside this shared 16 KiB granule.
 PATHS = (0xE80, 0x1490, 0x3FE0, 0xCB0, ENTRY + 32)
+# All five targets share the first 4 KiB. Slot 1 branches backwards to
+# offset zero. Slot 4 lands on the last word, so the next ADRP at 0x1000
+# also checks the PC on the transition to the following translation page.
+PACKED_PATHS = (0xE80, 0x9F0, 0xFFC, 0, ENTRY + 32)
 LITERALS = (0x0123456789ABCDEF, 0xFEDCBA9876543210)
 PASSES = 6
 
 
-def guest():
+def guest(paths=PATHS):
     image, expected = bytearray(), []
 
     def pc():
@@ -71,7 +76,7 @@ def guest():
     # keeping both mapped throughout. Warm passes revisit every linked path.
     cases = 0
     for turn in range(PASSES):
-        for i, path in enumerate(PATHS):
+        for i, path in enumerate(paths):
             loop = 0x100 + 16 * i
             for high, literal in enumerate(LITERALS):
                 base = USER + high * ALIAS
@@ -139,8 +144,18 @@ def guest():
         leaves = [CODE | 0x743, (CODE + (1 + high) * PAGE) | 0x743] + [0] * 2046
         image.extend(struct.pack("<2048Q", *leaves))
 
+    def routine(i, path):
+        seek(CODE + path)
+        emit(0x10000001, 0xB0000002)  # adr x1,. then adrp x2,+4096
+        emit(0x58000003 | ((CODE + PAGE - pc()) // 4) << 5)  # ldr x3,literal
+        emit(0x94000000 | (((CODE + LEAF - pc()) // 4) & 0x3FFFFFF))  # bl leaf
+        emit(0x10000004)  # adr x4,.
+        emit(0x14000000 | (((CODE + 0x100 + 16 * i - pc()) // 4) & 0x3FFFFFF))
+
+    if 0 in paths:
+        routine(paths.index(0), 0)
     seek(CODE + 0x100)
-    for i in range(len(PATHS)):
+    for i in range(len(paths)):
         emit(0x10000009,  # adr x9,.
              0x51000673, 0x35FFFFD3,  # sub w19,w19,#1 then cbnz w19,.-8
              0xD4000001 | (i + 1) << 5)  # svc at first insn of fallthrough
@@ -148,38 +163,44 @@ def guest():
     emit(0xF9400105,  # ldr x5,[x8] faults as first instruction after BL
          0x10000006, 0xAA1E03E7, RET)  # adr x6,. then mov x7,x30 then ret
     seek(CODE + ENTRY)
-    for i, path in enumerate(PATHS[:-1]):
+    for i, path in enumerate(paths[:-1]):
         emit(0x7100001F | i << 10)  # cmp w0,#i
-        emit(0x54000000 | ((CODE + path - pc()) // 4) << 5)  # b.eq path
-    for i, path in sorted(enumerate(PATHS), key=lambda pair: pair[1]):
-        seek(CODE + path)
-        emit(0x10000001, 0xB0000002)  # adr x1,. then adrp x2,+4096
-        emit(0x58000003 | ((CODE + PAGE - pc()) // 4) << 5)  # ldr x3,literal
-        emit(0x94000000 | (((CODE + LEAF - pc()) // 4) & 0x3FFFFFF))  # bl leaf
-        emit(0x10000004)  # adr x4,.
-        emit(0x14000000 | (((CODE + 0x100 + 16 * i - pc()) // 4) & 0x3FFFFFF))
+        emit(0x54000000 | (((CODE + path - pc()) // 4) & 0x7FFFF) << 5)  # b.eq path
+    for i, path in sorted(enumerate(paths), key=lambda pair: pair[1]):
+        if path:
+            routine(i, path)
     for high, literal in enumerate(LITERALS):
         seek(CODE + (1 + high) * PAGE)
         image.extend(struct.pack("<Q", literal))
     return image, expected, cases
 
 
-def check_order(trace, profile):
+def check_order(trace, profile, slots=3):
     """Ensure the test actually translated the opt-in path on this host."""
     # Filtered to ENTRY. Slots 0 and 1 are fallthrough/taken, 2 is the
-    # first side exit. Each direct link has exactly one full PC write.
+    # first side exit. In packed mode the PC is deferred to the dispatcher.
     want = []
-    for index in range(3):
+    for index in range(slots):
         jump = f"goto_tb {index:#x}"
         want.extend((jump, "pc") if profile == "page-pc" else ("pc", jump))
     blocks = trace.split("OP:")[1:]
     if not blocks:
         raise RuntimeError(f"{profile}: missing entry translation")
     for block in blocks:
+        if profile == "packed":
+            # No PC write anywhere in this entry block. Each direct jump is
+            # followed immediately by an exit returning that slot in bits 0..2.
+            pairs = re.findall(r"^ +goto_tb \$(0x[0-4])\s+exit_tb \$(0x[\da-fA-F]+)",
+                               block, re.MULTILINE)
+            exits = [(int(jump, 16), int(ret, 16) & 7) for jump, ret in pairs]
+            if (exits != [(n, n) for n in range(slots)]
+                    or re.search(r"^ +\w+_i64 pc,", block, re.MULTILINE)):
+                raise RuntimeError(f"packed: expected {slots} deferred PC exits, got {exits}")
+            continue
         ops = re.findall(r"^ +(goto_tb \$0x[0-4]|\w+_i64 pc,)", block, re.MULTILINE)
         got = [op.replace("$", "") if op.startswith("goto_tb") else "pc" for op in ops]
-        if got[:6] != want:
-            raise RuntimeError(f"{profile}: expected entry order {want}, got {got[:6]}")
+        if got[:len(want)] != want:
+            raise RuntimeError(f"{profile}: expected entry order {want}, got {got[:len(want)]}")
 
 
 def main():
@@ -187,26 +208,33 @@ def main():
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path, nargs="?")
     parser.add_argument("--reference-only", action="store_true")
+    parser.add_argument("--packed", action="store_true",
+                        help="keep all five exits on one page and also test the packed switch")
     parser.add_argument("--cache", type=int, choices=(1, 64, 3072), default=64)
     args = parser.parse_args()
     if args.reference_only and args.candidate:
         parser.error("omit the candidate with --reference-only")
     runs = [("upstream", args.reference.resolve(strict=True))]
     if not args.reference_only:
-        runs.append(("page-pc", (args.candidate or args.reference).resolve(strict=True)))
-    image, expected, cases = guest()
+        candidate = (args.candidate or args.reference).resolve(strict=True)
+        runs.append(("page-pc", candidate))
+        if args.packed:
+            runs.append(("packed", candidate))
+    image, expected, cases = guest(PACKED_PATHS if args.packed else PATHS)
+    slots = 5 if args.packed else 3
     # Reuse the standard isolated virt process, 60-second timeout and UART
     # oracle with zero timing tasks. The control has the switch entirely unset.
-    with patch.object(bench, "TASKS", ()), patch.dict(bench.PROFILES, {"page-pc": {SWITCH: "1"}}):
+    profiles = {"page-pc": {SWITCH: "1"}, "packed": {SWITCH: "packed"}}
+    with patch.object(bench, "TASKS", ()), patch.dict(bench.PROFILES, profiles):
         for profile, exe in runs:
             bench.check_profile(parser, exe, profile)
             with tempfile.TemporaryDirectory() as folder:
                 (Path(folder) / "bench.guest").write_bytes(image)
                 bench.measure(exe, folder, profile, {}, 0, expected, args.cache, False,
                               trace_entry=USER + ENTRY)
-                check_order((Path(folder) / "ops.log").read_text(encoding="utf8"), profile)
+                check_order((Path(folder) / "ops.log").read_text(encoding="utf8"), profile, slots)
             print(f"{profile}: {cases} EL0 paths, {2 * cases} exceptions, "
-                  f"{len(expected)} UART words and 3 link orders checked ({PASSES} passes)")
+                  f"{len(expected)} UART words and {slots} link orders checked ({PASSES} passes)")
 
 
 if __name__ == "__main__":

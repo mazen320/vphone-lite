@@ -44,3 +44,32 @@ The [raw table](entry.csv) contains the medians of three warm samples after one 
 | 2,048 | Fall through | 11.325 ms | 11.457 ms | 10.297 ms | 10.263 ms | −9.34% |
 
 Times are medians across the four rounds. The last column uses the median of four within-round percentage changes. Only the page setting improved all six medians independently. We selected it alone for phone testing. The largest taken case improved in three of four rounds. The poll-only change there was +8.97%, which warrants further investigation before enabling it generally.
+
+## Packed exits
+
+The [packed mode](../../native/packed-pc.patch) moves the unlinked same-page fallback out of generated code. A PC-relative block has no fixed virtual address, so its unused 64-bit field can hold five 12-bit offsets in instruction units. A separate mask says which links need reconstruction. A target of zero is valid. This still uses 256-byte block records. The current translation page must be at most 16 KiB.
+
+When a link is missing, the CPU dispatcher combines the current virtual page with the offset of the actual exit slot before processing interrupts. It reads immutable data from the source block. A concurrent unlink cannot change the offset. A null return, interrupted block entry, checked cross-page link or indirect jump keeps its own handling. In-place retries reset both the mask and the offsets before translation.
+
+Use `VPHONE_LITE_PAGE_PC=packed` for a new developer process. In `info jit` the mode is 2, compared with 1 for the inline fallback and 0 for the original. The page and packed block counts show the active code in the current cache. Neither measures how often those blocks execute.
+
+```powershell
+foreach ($cache in 1,64,3072) {
+    python -B tests/tcg/page_pc.py $candidate --packed --cache $cache
+}
+python -B tests/tcg/entry.py $candidate --packed --timings .build/packed-pc.csv
+```
+
+The five-slot test includes destinations at offsets zero and 0xffc. Each setting passed all 60 paths and 120 exceptions at each cache size. The translation trace checked for a direct jump followed immediately by an exit with the correct slot. All 384 asynchronous stop checks passed across three PC modes with the poll switch on and off.
+
+### How much space did it save?
+
+We repeated the same two-direction branch test in a new build with the poll optimization disabled. The [36 runs](packed-pc.csv) used the original, inline and packed settings in alternating order. We read the code buffer after timing both directions, including the small supervisor driver. No cache flushed. Each row gives the median across four runs at that size. The times are percentage changes from the original in the same round, summarized by their median.
+
+| Guards | Blocks | Original bytes | Inline bytes | Packed bytes | Packed size change | Packed taken time | Packed fall-through time |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | 72 | 21,967 | 24,175 | 18,703 | −14.86% | −18.16% | −1.58% |
+| 256 | 352 | 125,903 | 145,135 | 100,239 | −20.38% | −21.29% | −1.04% |
+| 2,048 | 2,594 | 959,679 | 1,113,663 | 756,975 | −21.12% | −14.12% | −8.09% |
+
+The packed version was faster on all 12 taken comparisons and nine of 12 fall-through comparisons. The first two loops deliberately stress direct branches. Ordinary iOS code also performs loads, calls, arithmetic, indirect jumps and graphics work. Code buffer savings in these loops cannot establish a reduction in total phone RAM or predict time to app content.
