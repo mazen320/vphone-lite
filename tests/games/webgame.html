@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Local playtest</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #121820; color: #eff5ff; font: 17px system-ui }
+  canvas { width: 100vw; height: 100dvh; display: block; touch-action: none }
+  main { position: fixed; inset: 0; display: grid; place-content: center;
+         text-align: center; padding: 22px; background: #121820 }
+  [hidden] { display: none }
+  button { background: #94edcc; color: #061711; font: 600 18px system-ui;
+           border: none; border-radius: 24px; padding: 14px 44px }
+  h1 { font-size: 26px; margin: 0 }
+  p { max-width: 23em; line-height: 1.5; color: #c1ccda }
+</style>
+<canvas id="unity-canvas" tabindex="0"></canvas>
+<main id="screen">
+  <h1>Local playtest</h1>
+  <p id="status">Checking graphics…</p>
+  <button id="play" hidden>Start game</button>
+</main>
+<script>
+"use strict";
+const canvas = document.getElementById("unity-canvas");
+const message = document.getElementById("status");
+const play = document.getElementById("play");
+const panel = document.getElementById("screen");
+const now = () => Math.round(performance.now());
+function report(...data) {
+  fetch("/event", {method: "POST", body: JSON.stringify(data)}).catch(() => {});
+}
+let stopped = false;
+canvas.addEventListener("webglcontextcreationerror", () => fail("no-webgl2", "The game could not start WebGL."));
+function fail(code, text) {
+  if (stopped) return;
+  stopped = true;
+  report(code, now());
+  message.textContent = text;
+  play.hidden = true;
+  panel.hidden = false;
+}
+let first, last, down, gaps = [], active = false;
+function reset() {
+  first = last = down = undefined;
+  gaps = [];
+}
+function frame() {
+  if (stopped) return;
+  requestAnimationFrame(frame);
+  if (document.hidden) return;
+  const t = performance.now();
+  if (down !== undefined) {
+    report("pointer", Math.round(t), Math.round(t - down));
+    down = undefined;
+  }
+  if (last === undefined) first = t;
+  else gaps.push(t - last);
+  last = t;
+  if (t - first >= 10000) {
+    gaps.sort((a,b) => a - b);
+    const pct = q => Math.round(gaps[Math.ceil(gaps.length * q) - 1] * 10) / 10;
+    report("window", Math.round(t), Math.round(t - first), gaps.length,
+           pct(.5), pct(.95), pct(1), gaps.filter(x => x >= 50).length);
+    first = t;
+    gaps = [];
+  }
+}
+canvas.addEventListener("pointerdown", () => {
+  if (active && down === undefined) down = performance.now();
+}, {passive: true});
+canvas.addEventListener("webglcontextlost", () =>
+  fail("lost", "Graphics context lost. Reload this page to try again."));
+document.addEventListener("visibilitychange", () => {
+  report(document.hidden ? "hidden" : "visible", now());
+  reset();
+});
+async function start() {
+  play.hidden = true;
+  message.textContent = "Loading…";
+  report("start", now());
+  let step = -1;
+  try {
+    await createUnityInstance(canvas, {
+      dataUrl: "/data", frameworkUrl: "/framework.js", codeUrl: "/wasm",
+      devicePixelRatio: 1, companyName: "Local", productName: "Playtest", productVersion: "1",
+      preRun: [() => report("runtime", now())],
+      showBanner(text, kind) { if (kind === "error") fail("error", String(text).slice(0, 220)); }
+    }, value => {
+      if (stopped) return;
+      message.textContent = value >= .9 ? "Starting Unity…" : "Loading " + Math.round(value * 100) + "%";
+      const bucket = Math.floor(value * 10);
+      if (bucket > step) { step = bucket; report("progress", now(), step * 10); }
+    });
+    if (stopped) return;
+    panel.hidden = true;
+    canvas.focus();
+    report("ready", now(), canvas.width, canvas.height);
+    active = true;
+    requestAnimationFrame(frame);
+  } catch (e) {
+    fail("error", String(e).slice(0, 220));
+  }
+}
+const probe = document.createElement("canvas").getContext("webgl2");
+if (probe) {
+  report("webgl2", now(), probe.getParameter(probe.MAX_TEXTURE_SIZE));
+  probe.getExtension("WEBGL_lose_context")?.loseContext();
+  message.textContent = "WebGL 2 is ready. Keep this page open while the game loads.";
+  const script = document.createElement("script");
+  script.src = "/loader.js";
+  script.onload = () => { play.hidden = false; play.onclick = start; };
+  script.onerror = () => fail("error", "Couldn’t load the game loader.");
+  document.head.appendChild(script);
+} else {
+  fail("no-webgl2", "This browser could not create a WebGL 2 context.");
+}
+</script>
+</html>

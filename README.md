@@ -34,6 +34,10 @@ With a 2 GiB cache, Lite estimates 13.5 GiB for the usual phone and 9.5 GiB for 
 
 The [developer engine](tests/phone/RECLAIM.md) can return unused translation memory to Windows. In four short matched boots, average physical memory use fell by 509 MiB. The public preview still uses the original engine. See the [frame timing study](tests/frames/FLOW.md) for results at different scroll positions.
 
+### Test a game
+
+On a running phone, press **Ctrl + I** to install a compatible unencrypted iOS device build that you own or have permission to test. For Unity Web builds, the [game testing guide](tests/games/README.md) includes a local Safari runner. It also includes Orbit, a small native game for checking touch input and 60 or 120 Hz timing. The tools live in the source checkout.
+
 ### If the phone window is black
 
 The window can be black before the Apple logo appears. Give the phone time to boot, especially on the first start. If the toolbar reports **Locked**, click the phone window and press **Ctrl + H** to unlock. **Ctrl + L** locks or wakes the phone.
@@ -85,7 +89,7 @@ That saves **284 MiB (62.2%)** on the Windows runtime. These totals exclude the 
 
 ## Emulator experiments
 
-See the [performance roadmap](ROADMAP.md) for the launch, frame pacing and 16 GB reliability goals, along with the evidence needed to verify them.
+See the [performance roadmap](ROADMAP.md) for the game testing, launch, frame pacing and 16 GB reliability goals, along with the evidence needed to verify them.
 
 The public ZIP uses the verified upstream emulator. [Build a native preview](native/README.md) to test the ARM64 translator and renderer changes individually. [Windows native checks](https://github.com/mazen320/vphone-lite/actions/workflows/native.yml) build both versions against the same source revisions.
 

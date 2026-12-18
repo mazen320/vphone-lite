@@ -2,6 +2,12 @@
 
 The goal is a responsive, full iOS phone on hardware people already have. These are proposed pass criteria. We will publish results for each machine, including slow configurations and failed runs. The [test coverage](TESTING.md) and [latest frame data](tests/frames/RESULTS.md) describe what works today.
 
+## Game testing
+
+Aim for the ease and responsiveness of a well-configured Android emulator. Compare the same interaction on the same Windows PC. Where available, test equivalent native builds from the same game revision on both platforms. Track installation, time to a playable scene, touch-to-visible response, wrong or missed input, crashes, pause and resume, and consistent frame delivery. Record the guest and host architectures. A native x86 Android guest can [use hardware virtualization on x86](https://developer.android.com/studio/run/emulator-acceleration), while this iOS guest translates ARM64 instructions on x64.
+
+Start with [Orbit and the local Unity runner](tests/games/README.md). Keep light native 2D, native 3D and web results separate. Next, measure a native Metal workload with repeatable draw calls and a real Unity iOS device export. Profile translation time, shader compilation, GPU submission waits and input handling separately. Test for 30 minutes on each hardware class before claiming sustained 60 Hz. Treat 120 Hz as a separate target that requires evidence of new frames reaching the display. Always retain the failed trials.
+
 ## What counts as success
 
 | Goal | How to measure it | Evidence needed before a general claim |

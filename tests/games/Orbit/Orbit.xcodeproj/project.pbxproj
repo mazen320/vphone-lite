@@ -1,0 +1,116 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		AB0000000000000000000001 = {
+			isa = PBXProject;
+			attributes = { BuildIndependentTargetsInParallel = 1; };
+			buildConfigurationList = AB0000000000000000000010;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base);
+			mainGroup = AB0000000000000000000002;
+			productRefGroup = AB0000000000000000000003;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (AB0000000000000000000004,);
+		};
+		AB0000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				AB0000000000000000000005,
+				AB0000000000000000000006,
+				AB0000000000000000000007,
+				AB0000000000000000000003,
+			);
+			sourceTree = "<group>";
+		};
+		AB0000000000000000000003 = {
+			isa = PBXGroup;
+			children = (AB0000000000000000000008,);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		AB0000000000000000000004 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AB0000000000000000000011;
+			buildPhases = (AB000000000000000000000A,);
+			buildRules = ();
+			dependencies = ();
+			name = Orbit;
+			productName = Orbit;
+			productReference = AB0000000000000000000008;
+			productType = "com.apple.product-type.application";
+		};
+		AB0000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Orbit.m; sourceTree = "<group>"; };
+		AB0000000000000000000006 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = OrbitLogic.h; sourceTree = "<group>"; };
+		AB0000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AB0000000000000000000008 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Orbit.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AB0000000000000000000009 = {isa = PBXBuildFile; fileRef = AB0000000000000000000005; };
+		AB000000000000000000000A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (AB0000000000000000000009,); runOnlyForDeploymentPostprocessing = 0; };
+		AB0000000000000000000010 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (AB0000000000000000000012, AB0000000000000000000013,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AB0000000000000000000011 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (AB0000000000000000000014, AB0000000000000000000015,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AB0000000000000000000012 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		AB0000000000000000000013 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				GCC_OPTIMIZATION_LEVEL = s;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		AB0000000000000000000014 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = Info.plist;
+				OTHER_LDFLAGS = ("-framework", UIKit, "-framework", QuartzCore, "-framework", Foundation);
+				PRODUCT_BUNDLE_IDENTIFIER = app.vphonelite.orbit;
+				PRODUCT_NAME = Orbit;
+			};
+			name = Debug;
+		};
+		AB0000000000000000000015 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = Info.plist;
+				OTHER_LDFLAGS = ("-framework", UIKit, "-framework", QuartzCore, "-framework", Foundation);
+				PRODUCT_BUNDLE_IDENTIFIER = app.vphonelite.orbit;
+				PRODUCT_NAME = Orbit;
+			};
+			name = Release;
+		};
+	};
+	rootObject = AB0000000000000000000001;
+}
