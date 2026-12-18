@@ -10,6 +10,8 @@ The [Orbit comparison](tests/games/Orbit/WINDOWS.md) checks the Preview 6 and up
 
 ## Latest developer comparisons
 
+The [4 GiB developer comparison with upstream](tests/phone/HEAD-TO-HEAD.md) found a 17.6% median reduction in launch time across six comparisons on one 64 GB PC. All 60 first actions worked. Long gaps in Settings fell from 61 to 4 farther down the list and stayed at 24 at the top.
+
 - [Direct conditional branches](tests/phone/DIRECT-EXITS.md) reduced median launch time by 7.0% in a four-boot developer comparison. Long gaps at the top of Settings rose from 23 to 27.
 - [One hardware thread per core](tests/phone/SMT.md) cut median launch time by 0.8% across three apps. Both configurations recorded 25 long gaps at the top of Settings.
 - [CPU sampling during long swipes](tests/frames/EXECUTION.md) covers 36 gestures. The busiest virtual CPU accounted for 28.3% of sampled cycles on long returns from the top, compared with 22.1% on a shorter matched return.

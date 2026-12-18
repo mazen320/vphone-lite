@@ -81,6 +81,20 @@ def compare(data, pairs, placements):
     return results, ratios
 
 
+def target_counts(results, percent):
+    """Count app pairs reaching a time reduction with every first action verified."""
+    hits = complete = 0
+    for row in results:
+        (_, _, attempts, content, actions, control, _, _,
+         trials, matches, responses, candidate, _, _, _) = row
+        if not (attempts == content == actions and trials == matches == responses):
+            continue
+        complete += 1
+        if candidate * 100 <= control * (100 - percent):
+            hits += 1
+    return hits, complete
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv")
@@ -88,7 +102,11 @@ def main():
                         action="append", required=True)
     parser.add_argument("--placement", choices=MODES, nargs=2, default=("original", "original"),
                         help="Control placement then candidate placement")
+    parser.add_argument("--target-percent", type=int, metavar="N",
+                        help="Count fully responsive app pairs with at least N%% less time to content")
     opts = parser.parse_args()
+    if opts.target_percent is not None and not 1 <= opts.target_percent <= 99:
+        parser.error("Use a whole percent from 1 through 99")
     try:
         with open(opts.csv, encoding="utf-8-sig", newline="") as file:
             data = arms(csv.DictReader(file))
@@ -101,6 +119,10 @@ def main():
     print("Included", len(ratios), "of", len(results), "app pairs")
     if ratios:
         print(f"Median content time ratio {median(ratios):.4f}")
+    if opts.target_percent is not None:
+        hits, complete = target_counts(results, opts.target_percent)
+        print(f"At least {opts.target_percent}% less time to content with every action confirmed "
+              f"in {hits} of {len(results)} app pairs ({complete} fully responsive)")
 
 
 if __name__ == "__main__":

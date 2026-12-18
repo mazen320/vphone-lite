@@ -31,7 +31,7 @@ The samples are about five seconds apart. The busy percentage uses the changes i
 
 - The first pair's Notes tests had median total CPU activity of 28.31% off and 16.70% on. In the second pair all six app tests had medians between 13.23% and 15.93%.
 - The lowest recorded commit headroom was 3,503 MiB during Settings on nr2j. Free physical memory was still at least 16,956 MiB in that test. This 64 GB PC does not validate operation on physical 16 GB hardware.
-- The same change winning in both orders supports more testing. With two pairs and varying load, the exact size of the benefit is uncertain. A useful next check is a direct comparison with upstream using a matched 2 GiB cache and the same guest RAM.
+- The same change winning in both orders supports more testing. With two pairs and varying load, the exact size of the benefit is uncertain. The [subsequent comparison with upstream](HEAD-TO-HEAD.md) used a matched 2 GiB cache and the same guest RAM.
 
 ## Scrolling in Settings
 

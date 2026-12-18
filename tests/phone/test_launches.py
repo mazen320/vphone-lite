@@ -48,6 +48,32 @@ class LaunchesTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 l.compare(l.arms(data), pairs, modes)
 
+    def test_target_requires_every_action_on_both_arms(self):
+        rows = list(sample())
+        result, _ = l.compare(l.arms(rows), self.pairs, self.placements)
+        self.assertEqual(l.target_counts(result, 30), (0, 0))
+        for row in rows:
+            if row["phase"] in ("button", "scroll"):
+                row["from_press_s"] = "1.5"
+        result, _ = l.compare(l.arms(rows), self.pairs, self.placements)
+        self.assertEqual(l.target_counts(result, 30), (3, 3))
+        self.assertEqual(l.target_counts(result, 34), (0, 3))
+        rows[2]["from_press_s"] = rows[-1]["from_press_s"] = ""
+        result, _ = l.compare(l.arms(rows), self.pairs, self.placements)
+        self.assertEqual(l.target_counts(result, 30), (1, 1))
+
+    def test_target_counts_exact_threshold_and_excludes_missed_content(self):
+        rows = list(sample())
+        for row in rows:
+            if row["phase"] == "content":
+                row["from_press_s"] = "1.0" if row["run"].startswith("first") else ".7"
+            if row["phase"] in ("button", "scroll"):
+                row["from_press_s"] = "1.5"
+        rows[-2]["from_press_s"] = rows[-1]["from_press_s"] = ""
+        result, _ = l.compare(l.arms(rows), self.pairs, self.placements)
+        self.assertEqual(l.target_counts(result, 30), (2, 2))
+        self.assertEqual(l.target_counts(result, 31), (0, 2))
+
     def test_one_boot_two_placements(self):
         rows = list(sample())
         for row in rows:

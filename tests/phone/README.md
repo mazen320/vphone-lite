@@ -114,6 +114,8 @@ python -B tests/phone/launches.py .build/launches.csv --pair first second
 
 Use `--pair CONTROL CANDIDATE` again for each additional matched pair. The default selects original scheduling on both sides. Supply `--placement original large_l3` to compare placements. Use the same boot on both sides only for distinct placements. The tool requires the same number of attempts per matched app and rejects repeated comparison arms. It gives the median candidate/control time ratio across app and boot pairs. A missing content check excludes that app pair from the ratio. Read the attempt, content and action counts alongside the medians and worst content times. The files cannot verify that the hardware, image, settings or background work matched.
 
+Add `--target-percent 30` to count how many app pairs reached content in at least 30% less time. Each pair must confirm content and the first action on **every attempt on both boots** to count as a hit. An incomplete pair stays in the denominator. This check uses the app medians, with a candidate time at most 0.70 times its control. It does not change the overall content ratio. Multiple apps on one PC still represent one PC.
+
 ### Measuring translation during an app launch
 
 See [18 measured launches with translation and synchronization counters](GENERATION.md).
