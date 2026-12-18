@@ -69,6 +69,52 @@ class Pipeline(unittest.TestCase):
             else:
                 self.assertTrue(all(out[k + "_us"] is None for k in p.FIFO_SPANS))
 
+    def test_version_three_keeps_fifo_and_activity_columns(self):
+        doc = activity_session()
+        scroll = doc["rows"][0]["scroll"]
+        for version in (2, 3):
+            events = dict(command=[39000], dependencies=[39500], enqueued=[40000])
+            if version == 3:
+                events.update(first_encode=[45000], redraw=[])
+            report = make(events)
+            report.update(version=version, queue_us=[0, 50000, 80000, 110000])
+            scroll["pipeline"] = report
+            values = (list(p.rows("a", doc, fifo=True)),
+                      list(p.rows("a", doc, fifo=True, activity=True)))
+            if version == 2:
+                expected = values
+            else:
+                self.assertEqual(values, expected)
+                self.assertEqual(dict(zip(p.FIFO_FIELDS, values[0][0]))["before_command_us"], 38500)
+
+    def test_reject_mixed_trace_versions(self):
+        docs = []
+        for version in (2, 3):
+            doc = activity_session()
+            extra = dict(first_encode=[], redraw=[]) if version == 3 else {}
+            report = make(dict(command=[], dependencies=[], enqueued=[], **extra))
+            report.update(version=version, queue_us=[0, 50000, 80000, 110000])
+            doc["rows"][0]["scroll"]["pipeline"] = report
+            docs.append(json.dumps(doc))
+        with patch("sys.argv", ["pipeline.py", "--fifo", "a.json", "b.json"]), \
+             patch.object(p.Path, "read_text", side_effect=docs), \
+             patch("sys.stdout", new_callable=io.StringIO), \
+             self.assertRaisesRegex(ValueError, "single renderer"):
+            p.main()
+
+    def test_version_three_checks_extra_counters(self):
+        for bad in ("missing", "timestamp", "gap"):
+            data = make(dict(command=[], dependencies=[], enqueued=[], first_encode=[45000], redraw=[]))
+            data["version"] = 3
+            if bad == "missing":
+                del data["stages_us"]["redraw"]
+            elif bad == "timestamp":
+                data["stages_us"]["first_encode"] = [-1]
+            else:
+                data["gaps"][0]["counts"]["redraw"] = 1
+            with self.assertRaises(ValueError):
+                list(p.intervals(data, 2, 1, fifo=True))
+
     def test_incompatible_schema(self):
         for data, fifo in ((make(), True), (dict(make(), version=2), False),
                            (dict(make(), version=2), True)):

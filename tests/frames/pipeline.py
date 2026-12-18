@@ -15,6 +15,7 @@ ORDER = ("returned", "present", "ready", "signal", "callback", "acquire", "acqui
 SPANS = ("previous_return", "before_request", "display_wait", "frame_setup", "dispatch",
          "wake", "get_image", "encode", "schedule", "to_queue")
 FIFO_ORDER = ORDER[:1] + ("command", "dependencies", "enqueued") + ORDER[1:]
+PACING_ORDER = FIFO_ORDER + ("first_encode", "redraw")
 FIFO_SPANS = SPANS[:1] + ("before_command", "dependency_wait", "stamp_publish", "before_present") + SPANS[2:]
 FIELDS = (["run", "round", "scheduling", "gap", "duration_us", "at_turn",
            "first_request_us", "first_callback_us"] +
@@ -37,12 +38,15 @@ def times(values, expected):
 
 def intervals(pipeline, calls, long_count, fifo=False):
     order = FIFO_ORDER if fifo else ORDER
-    if (type(pipeline["version"]) is not int or pipeline["version"] != (2 if fifo else 1)
-            or set(pipeline["counts"]) != set(order) or set(pipeline["stages_us"]) != set(order)
+    version = pipeline["version"]
+    # Version 3 adds pacing counters outside the ordered display command path.
+    schema = PACING_ORDER if version == 3 else order
+    if (type(version) is not int or version not in ((2, 3) if fifo else (1,))
+            or set(pipeline["counts"]) != set(schema) or set(pipeline["stages_us"]) != set(schema)
             or len(pipeline["gaps"]) != long_count):
         raise ValueError("Invalid renderer report")
     queue = times(pipeline["queue_us"], calls)
-    stages = {k: times(pipeline["stages_us"][k], counter(pipeline["counts"], k)) for k in order}
+    stages = {k: times(pipeline["stages_us"][k], counter(pipeline["counts"], k)) for k in schema}
     prior = -1
     for gap in pipeline["gaps"]:
         start, duration = gap["start_us"], gap["duration_us"]
@@ -56,9 +60,10 @@ def intervals(pipeline, calls, long_count, fifo=False):
         prior = pos
         end = queue[pos + 1]
         selected = {k: ts[bisect_left(ts, start):bisect_left(ts, end)] for k, ts in stages.items()}
-        counts = [counter(gap["counts"], k) for k in order]
-        if any(c > len(stages[k]) for k, c in zip(order, counts)):
+        if (set(gap["counts"]) != set(schema)
+                or any(counter(gap["counts"], k) > len(stages[k]) for k in schema)):
             raise ValueError("Invalid stage count")
+        counts = [gap["counts"][k] for k in order]
         # The original counts use QPC ticks. Rounding to microseconds can move
         # a marker across a boundary. Suppress the timing when counts disagree.
         first = []
@@ -139,15 +144,22 @@ def rows(run, doc, activity=False, fifo=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fifo", action="store_true", help="Require version 2 display command markers")
+    parser.add_argument("--fifo", action="store_true", help="Require version 2 or 3 display command markers")
     parser.add_argument("--activity", action="store_true",
                         help="Export one row per --activity drag, comparing pairs inside and outside long gaps")
     parser.add_argument("files", type=Path, nargs="+")
     args = parser.parse_args()
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(ACTIVITY_FIELDS if args.activity else FIFO_FIELDS if args.fifo else FIELDS)
+    version = None
     for path in args.files:
-        writer.writerows(rows(path.stem, json.loads(path.read_text(encoding="utf8")), args.activity, args.fifo))
+        doc = json.loads(path.read_text(encoding="utf8"))
+        for row in doc["rows"]:
+            current = row["scroll"]["pipeline"]["version"]
+            if version is not None and current != version:
+                raise ValueError("Use a single renderer trace version per export")
+            version = current
+        writer.writerows(rows(path.stem, doc, args.activity, args.fifo))
 
 
 if __name__ == "__main__":

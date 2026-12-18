@@ -7,11 +7,10 @@ from pathlib import Path
 import sys
 
 from export import observations
-from pipeline import FIFO_ORDER, counter, times
+from pipeline import PACING_ORDER as STAGES, counter, times
 
 SECOND = 1_000_000
 MODES = ("original", "large_l3", "per_core", "small_l3", "vcpu_l3")
-STAGES = FIFO_ORDER + ("first_encode", "redraw")
 STREAMS = ("signal", "first_encode", "queue")
 METRICS = ("intervals", "gt_8334us", "ge_16667us", "ge_50000us", "p95_us",
            "worst_us", "lead_us", "tail_us", "silence_us")

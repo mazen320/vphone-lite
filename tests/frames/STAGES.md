@@ -21,7 +21,7 @@ The first command offset is relative to the previous queue call. Only a single o
 
 ## Separate first encodes from redraws
 
-With a fresh test process set `$env:VPHONE_LITE_STAGES = '3'` before launch. Keep frame statistics enabled. Run the same `--clocked --frames --stages` drags without screenshots or captures. Export with `python -B tests/frames/pacing.py top.json inset.json`. Use the file name as a short run label. The version 3 report contains all version 2 markers and two extra counters. Use the version 2 process when you need the separate `pipeline.py --fifo` breakdown.
+With a fresh test process set `$env:VPHONE_LITE_STAGES = '3'` before launch. Keep frame statistics enabled. Run the same `--clocked --frames --stages` drags without screenshots or captures. Export with `python -B tests/frames/pacing.py top.json inset.json`. Use the file name as a short run label. The version 3 report contains all version 2 markers and two extra counters. Run `pipeline.py --fifo` on the same version 3 recording to see timing within long gaps. Add `--activity` for CPU measurements if recorded. Keep versions in separate exports. The two extra counters are checked and omitted from the ordered command path.
 
 - A **first encode** records a successful encode when the renderer increments its host presentation counter for a newly signalled frame.
 - A **redraw** records another successful encode of an existing frame whose flag was already set. A missing source, rejected target or failed encode contributes neither marker. Offscreen encodes can contribute, so keep screendumps out of this test.
