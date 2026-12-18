@@ -4,6 +4,8 @@
 
 The question for the next experiment is which work dominates while the CPUs are **executing previously translated code**. The measurements do not break that work down by operation or guest service. Booting a new VM, installing software, opening apps for the first time and recovering from a translation-cache clear are different workloads.
 
+The [instruction sampling follow-up](TRAFFIC.md) reports how often the profiler observed reads and writes to emulated registers while the apps opened.
+
 ## Evidence
 
 18 December 2026 · Windows 11 x64 · Ryzen 9 9950X3D · 64 GB · RTX 3080 · iPhone 16 · iOS 27.0.1 · 4 GiB guest · eight application CPUs and SEP · 2 GiB translation cache.

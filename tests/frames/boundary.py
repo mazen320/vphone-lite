@@ -1,6 +1,7 @@
 """Separate the first change of swipe direction from reaching a list boundary."""
 import argparse
 from bisect import bisect_right
+from contextlib import nullcontext
 import csv
 from pathlib import Path
 import socket
@@ -9,9 +10,11 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "phone"))
+import activity
 import measure
 import presents
 import stages
+from phases import Probe
 from tap import Pattern
 
 # The return peaks are on the 75 Hz grid. The first leg is fixed for TURNS.
@@ -73,12 +76,30 @@ def crossing(times, at):
     return times[i-1], times[i] - times[i-1]
 
 
-def timing(q, pid, slot, leg, with_stages, delay=0):
+def window_activity(moves, begin, reference):
+    """Compare [-200,-80] ms and [-80,+40] ms at the nominal return."""
+    # Use the pair classifier with fixed boundaries independent of actual frames.
+    bounds = [reference - 200000, reference - 80000, reference + 40000]
+    report = moves.report(begin, dict(queue_us=bounds, gaps=[dict(start_us=bounds[1])]))
+    row = dict(reference_us=reference, app_threads=report["threads"])
+    for prefix, group in (("control", "outside"), ("reference", "inside")):
+        stats = report[group]
+        row[prefix + "_pairs"] = stats["pairs"]
+        row[prefix + "_covered_us"] = stats.get("covered_us", 0)
+        for key in ("cycles_per_us", "max_thread_cycles_per_us", "median_ack_us", "p95_ack_us"):
+            row[f"{prefix}_{key}"] = stats.get(key)
+    return row
+
+
+def timing(q, pid, slot, leg, with_stages, delay=0, probe=None):
+    moves = activity.Moves(q, probe) if probe is not None else None
     if with_stages:
         _, si = stages.header(stages.snapshot(pid))
-    _, pi = presents.header(presents.snapshot(pid))
+    frequency, pi = presents.header(presents.snapshot(pid))
+    if moves is not None and moves.frequency != frequency:
+        raise ValueError("Unexpected activity clock")
     begin = presents.ticks()
-    row = motion(q, slot, leg=leg, delay=delay)
+    row = motion(moves or q, slot, leg=leg, delay=delay)
     end = presents.ticks()
     data = presents.snapshot(pid)
     if with_stages:
@@ -100,6 +121,10 @@ def timing(q, pid, slot, leg, with_stages, delay=0):
         if not gaps:
             raise ValueError("Trace missing the return")
         row[prefix + "_worst_us"], row[prefix + "_start_us"] = max(gaps)
+    if moves is not None:
+        if len(moves.samples) != row["sent"]:
+            raise ValueError("Incomplete move samples")
+        row.update(window_activity(moves, begin, nominal))
     return row
 
 
@@ -161,8 +186,11 @@ def run(args):
         measure.position_list(q, "top")
         motion(q, HZ)
         time.sleep(1)
-        with tempfile.TemporaryDirectory(dir=args.out.parent) as folder, args.out.open(
-                "x", newline="", encoding="ascii") as stream:
+        if args.activity and measure.session(args.vm) != state:
+            raise RuntimeError("Test phone changed")
+        with (Probe(pid, q) if args.activity else nullcontext()) as probe, \
+                tempfile.TemporaryDirectory(dir=args.out.parent) as folder, \
+                args.out.open("x", newline="", encoding="ascii") as stream:
             name = (Path(folder).resolve() / "sample.ppm").as_posix()
             def sample():
                 return bench.screen_sample(q, name)
@@ -176,7 +204,7 @@ def run(args):
                     reference = Pattern(sample())
                     row = shift(reference, motion(q, slot, sample, leg=leg, delay=delay))
                 else:
-                    row = timing(q, pid, slot, leg, args.stages, delay)
+                    row = timing(q, pid, slot, leg, args.stages, delay, probe)
                 if args.delay:
                     row = dict(lead_ms=round(1000 * delay), **row)
                 values = dict(trial=i, position=pos, turn_ms=round(1000 * (slot + lead) / HZ), **row)
@@ -199,12 +227,15 @@ if __name__ == "__main__":
     parser.add_argument("--checkout", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--stages", action="store_true", help="Add developer version 3 first encodes")
+    parser.add_argument("--activity", action="store_true", help="Measure app CPU cycles and move acknowledgements around the nominal return")
     sweep = parser.add_mutually_exclusive_group()
     sweep.add_argument("--delay", action="store_true", help="Delay a short sweep to match a longer return time")
     sweep.add_argument("--distance", action="store_true", help="Change first leg distance, keep endpoint")
     parser.add_argument("--hold", action="store_true", help="Measure positions instead of timing")
     parser.add_argument("--repeats", type=int, default=4, choices=range(1, 13))
     args = parser.parse_args()
+    if args.activity and args.hold:
+        parser.error("--activity requires a timed sweep without --hold")
     if args.out.exists() or args.out.suffix.lower() != ".csv":
         parser.error("Choose a new CSV path")
     run(args)

@@ -173,6 +173,8 @@ def observations(run, doc, *, translations=False):
     """Keep missed milestones and empty intervals visible. Ignore all other fields."""
     if not run.isascii() or not run[:1].isalpha() or not run.replace("-", "").isalnum():
         raise ValueError("Choose a simple run label")
+    if "traffic_hz" in doc:
+        raise ValueError("Use traffic.py to export sampled trials separately")
     app = doc.get("app", "settings")
     if app not in ("settings", "calendar", "notes"):
         raise ValueError("Unknown application")

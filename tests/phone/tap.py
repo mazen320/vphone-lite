@@ -1,6 +1,6 @@
 """Time a Home Screen tap and verify an in-app response on a dedicated test phone."""
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import json
 from pathlib import Path
 import socket
@@ -324,7 +324,13 @@ def main():
     p.add_argument("--settle", type=int, default=130)
     p.add_argument("--phases", action="store_true",
                    help="Measure Windows CPU time and Vulkan calls. Requires the test layer.")
+    p.add_argument("--traffic", action="store_true",
+                   help="Profile translated instructions in a separate Lite run. Requires --phases.")
     args = p.parse_args()
+    if args.traffic and set(args.order) != {"0"}:
+        p.error("--traffic requires original placement (--order 000...)")
+    if args.traffic and (not args.phases or args.translations):
+        p.error("--traffic requires --phases on the packaged Lite engine without --translations")
     if args.translations and not args.phases:
         p.error("--translations requires --phases")
     if ((args.app == "settings") != (args.button is None)
@@ -352,6 +358,9 @@ def main():
         if args.phases:
             from phases import Probe
             probe = resources.enter_context(Probe(int(state["Pid"]), q, translations=args.translations))
+        if args.traffic:
+            import traffic
+            probe = resources.enter_context(traffic.profile(args.vm, state, q, args.checkout, probe))
         path = (Path(folder).resolve() / "screen.ppm").as_posix()
 
         def sample():
@@ -371,8 +380,9 @@ def main():
             raise RuntimeError("Indistinct Home Screen")
 
         def attempt(home):
-            return trial(q, sample, args.icon, content, moved,
-                         lambda frame: bench.changed_fraction(home, frame), probe, button=args.button)
+            with probe.during_trial() if args.traffic else nullcontext():
+                return trial(q, sample, args.icon, content, moved,
+                             lambda frame: bench.changed_fraction(home, frame), probe, button=args.button)
 
         warmup = attempt(reference)
         print("Warm-up", warmup, flush=True)
@@ -390,6 +400,8 @@ def main():
             print({k: v for k, v in rows[-1].items() if k != "phases"}, flush=True)
             doc = dict(app=args.app, order=args.order, settle=args.settle, translations=args.translations,
                        warmup=warmup, rows=rows, summary=summary(rows, response))
+            if args.traffic:
+                doc["traffic_hz"] = traffic.HZ
             args.out.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
             if result["content_s"] is None:
                 raise RuntimeError("App content unconfirmed. Check the phone before more taps.")

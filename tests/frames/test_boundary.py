@@ -104,6 +104,57 @@ class Boundary(unittest.TestCase):
         self.assertEqual(result["queue_nominal_gap_us"], 80000)
         self.assertEqual(result["queue_worst_us"], 110000)
         self.assertNotIn("encode_count", result)
+        self.assertNotIn("reference_us", result)
+
+    def test_fixed_activity_windows(self):
+        begin, reference = 12345000, 840000
+        moves = object.__new__(b.activity.Moves)
+        moves.frequency = 10_000_000
+        moves.samples = []
+        for dt in (-210000, -200000, -160000, -120000, -81000, -80000, -40000, 0, 39900, 40000):
+            t = reference + dt
+            a = begin + t * 10
+            ack = 50 if dt < -80000 else 80
+            counts = [t, 2*t + max(0, dt + 80000)]
+            moves.samples.append((a, a + ack*10, a + 1000, counts))
+        row = b.window_activity(moves, begin, reference)
+        self.assertEqual(row["app_threads"], 2)
+        self.assertEqual(row["control_pairs"], 3)
+        self.assertEqual(row["control_covered_us"], 119000)
+        self.assertEqual(row["control_cycles_per_us"], 3)
+        self.assertEqual(row["control_median_ack_us"], 50)
+        self.assertEqual(row["reference_pairs"], 3)
+        self.assertEqual(row["reference_covered_us"], 119900)
+        self.assertEqual(row["reference_cycles_per_us"], 4)
+        self.assertEqual(row["reference_max_thread_cycles_per_us"], 3)
+        self.assertEqual(row["reference_p95_ack_us"], 80)
+        moves.samples = moves.samples[:6]
+        sparse = b.window_activity(moves, begin, reference)
+        self.assertEqual(sparse.keys(), row.keys())
+        self.assertEqual(sparse["reference_pairs"], 0)
+        self.assertEqual(sparse["reference_covered_us"], 0)
+        self.assertIsNone(sparse["reference_cycles_per_us"])
+        self.assertIsNone(sparse["reference_p95_ack_us"])
+
+    def test_activity_uses_nominal_return_even_for_an_early_turn(self):
+        calls = [(1000 + t, 1010 + t, 0) for t in (810000, 940000, 1020000, 1100000)]
+        with (patch.object(b.presents, "header", return_value=(1000000, 1)),
+              patch.object(b.presents, "snapshot", return_value=None),
+              patch.object(b.presents, "ticks", side_effect=[1000, 2000000]),
+              patch.object(b.presents, "checked_calls", return_value=(1000000, 2, calls)),
+              patch.object(b.activity, "Moves") as wrapper,
+              patch.object(b, "motion", return_value={"peak_us": 920000, "sent": 2}) as motion):
+            moves = wrapper.return_value
+            moves.frequency = 1000000
+            moves.samples = [1, 2]
+            moves.report.return_value = dict(threads=3, inside=dict(pairs=0), outside=dict(pairs=0))
+            result = b.timing(None, 1, 69, .5, False, probe=object())
+            motion.assert_called_once_with(moves, 69, leg=.5, delay=0)
+            self.assertEqual(result["reference_us"], 1000000)
+            self.assertEqual(result["reference_pairs"], 0)
+            moves.frequency = 100
+            with self.assertRaisesRegex(ValueError, "clock"):
+                b.timing(None, 1, 69, .5, False, probe=object())
 
     def test_detects_signed_shift(self):
         rng = random.Random(0)

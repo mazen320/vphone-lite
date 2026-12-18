@@ -4,6 +4,8 @@ The length of the swipe and where it started both mattered. From the top of Sett
 
 18 December 2026 · One Windows 11 PC · Ryzen 9 9950X3D · 64 GB · RTX 3080 · iPhone 16 · iOS 27.0.1 · 860 × 1864 at 60 Hz · Standard graphics · 4 GiB phone · 2 GiB translation cache · 8 application CPUs plus SEP · 96 MiB L3 group
 
+The [CPU measurements](RETURN.md) repeat the matched-delay comparison with eight trials per condition and count cycles on each application CPU thread.
+
 ## Move the turn by 80 ms
 
 Earlier [repeating drags](TURNS.md) found a long gap near almost every return to the top. Here each trial starts from a reset list and measures only the first return. The finger starts 75% down the screen, moves up to 25% and heads down again at one screen per second. After the second turn it continues upward until 1.44 s. We moved that turn and kept the first leg identical.

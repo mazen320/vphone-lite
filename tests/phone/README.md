@@ -48,6 +48,8 @@ Frame percentiles are means of per-drag percentiles. Long gaps per minute use th
 
 ## Home Screen tap test
 
+For separate instruction sampling on the packaged Lite engine, see [register traffic](TRAFFIC.md). Omit `--traffic` for latency comparisons.
+
 For the optional CPU placement experiment, start with the whole CPU mask available and the launcher's larger L3 option off. Both `tap.py` and `measure.py` accept arm 4 on the tested asymmetric eight-core groups. A 4 restricts only the eight application CPU threads to the larger L3 group. The process mask stays intact, so the SEP and graphics threads can use either group. A 1 restricts the whole emulator to that group. Use `--order 1441` and repeat with `--order 4114`. The test checks each thread's owner, rejects existing thread restrictions and restores the original masks on normal exit and errors. Forced termination can leave a thread restricted until shutdown.
 
 See [120 Settings, Calendar and Notes taps](APPS.md), [the first 36 measured Settings taps](TAPS.md) and [the follow-up with CPU and presentation timings](PHASES.md).

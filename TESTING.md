@@ -8,6 +8,10 @@ The [direct comparison](tests/phone/WINDOWS.md) tested the original upstream Win
 
 ## Latest developer comparisons
 
+- [CPU activity when scrolling](tests/frames/RETURN.md) compares long and short drags that reach the same finger position at the same time.
+- [Register traffic](tests/phone/TRAFFIC.md) samples translated code during three parts of a launch.
+- [Longer translations](tests/tcg/LONGER.md) tests two optional limits on ARM64 forward branches.
+
 - [App launches with direct bit branches](tests/phone/BITS.md) covers Settings, Calendar and Notes with the same translator build and one switch varied.
 - [Display command timing](tests/frames/COMMANDS.md) breaks down gaps of at least 50 ms during 16 drags.
 - [First encodes at 60 and 120 Hz](tests/frames/PACING.md) counts redraws and time between new-frame encodes. Physical display timing remains unmeasured.
