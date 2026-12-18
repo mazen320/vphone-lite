@@ -16,6 +16,8 @@ First boot took about 11 minutes. Other PCs can take longer.
 Start with Automatic memory and Standard graphics. On a 16 GB PC
 Automatic can select a 4 GiB phone to leave more RAM for Windows.
 Choose the 8 GiB phone if apps reload and you have enough memory.
+If Automatic reports low memory, close an unused app and choose
+Recheck and launch. Launch anyway applies only to this attempt.
 
 The display can be black before the Apple logo appears.
 When the phone reports Locked, press Ctrl + H to unlock.

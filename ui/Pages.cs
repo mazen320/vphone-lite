@@ -145,6 +145,31 @@ namespace Lite {
             row.Children.Add(box);
             return box;
         }
+        static string MemoryReading(int available,int budget) {
+            if(available<0)return "Unknown";
+            string value=available.ToString("N0")+" MiB";
+            return available>=budget?value:value+"   ·   "+(budget-available).ToString("N0")+" MiB below estimate";
+        }
+        internal void ShowMemoryPause(string path,PcInfo pc,MemoryPlan plan) {
+            Header("PHONE FOLDER","Memory is low",
+                "The phone hasn’t started. Close unused apps, then recheck. If memory is still low, you’ll return here.",()=>Review(path));
+            int budget=Checks.ProfileEstimateMiB(pc,plan.CacheMiB,plan.SmallPhone);
+            Space(8);
+            KV("Automatic",(plan.SmallPhone?"4 GiB phone (test)":"8 GiB phone")+"   ·   "+plan.CacheMiB/1024+" GiB cache");
+            KV("Launch estimate",budget.ToString("N0")+" MiB");
+            KV("Available RAM",MemoryReading(pc.AvailableMiB,budget));
+            KV("Free commit",MemoryReading(pc.CommitFreeMiB,budget));
+            Add(T("Free commit is how much memory Windows can still reserve across RAM and the paging file.",13,Gray),8);
+            Banner("Launching now may slow Windows or fail to start the phone.",true);
+            // Both actions revalidate the runtime and carry forward the reduced plan.
+            // The override is local to this attempt, never saved as a preference.
+            var options=new StackPanel{Orientation=Orientation.Horizontal};
+            var proceed=Btn("Launch anyway",()=>Operate("launch",path,plan,true));
+            proceed.Margin=new Thickness(0,0,10,0);
+            options.Children.Add(proceed);
+            options.Children.Add(Btn("Recheck and launch",()=>Operate("launch",path,plan),true));
+            primary.Content=options;
+        }
         internal void ShowReady(string path,PcInfo pc,long bytes) {
             Header("PHONE FOLDER","Launch phone",path,Home);
             Space(6);

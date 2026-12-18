@@ -20,7 +20,7 @@ Shut down the phone before backing it up. Drop a phone folder onto **Phones** or
 
 Start with **Memory profile → Automatic**. Lite compares free RAM and the amount of memory Windows can still commit against the estimated launch budget. It chooses a 2–8 GiB translation cache in 1 GiB steps. On PCs with up to 16 GB of RAM, if both readings are available and either falls below the 13.5 GiB budget for an 8 GiB phone, Automatic selects a **4 GiB phone** with a 2 GiB cache. This smaller phone is experimental. Apps can reload sooner.
 
-Check the phone size on the launch screen. Automatic checks memory again just before launch and can reduce either allocation. It never increases either beyond what you reviewed. The session page confirms which sizes Lite requested. If the selected profile still looks tight, close unused apps. Hover over the warning or focus **Memory profile** and press **F1** for the memory readings.
+Check the phone size on the launch screen. Automatic checks memory again just before launch and can reduce either allocation. It never increases either beyond what you reviewed. If available RAM or Windows commit headroom is still below the estimate, Automatic pauses before starting the emulator. Close unused apps and choose **Recheck and launch**. **Launch anyway** accepts the risk of a failed launch or a slow PC for this attempt only. Manual profiles keep their warnings and launch directly. The session page confirms which sizes Lite requested. If the selected profile still looks tight, close unused apps. Hover over the warning or focus **Memory profile** and press **F1** for the memory readings.
 
 | Manual choice | Phone memory | Translation cache |
 | --- | ---: | ---: |

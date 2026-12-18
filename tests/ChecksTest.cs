@@ -12,6 +12,47 @@ public static class ChecksTest
         count++;
     }
 
+    static void CheckMemoryPause()
+    {
+        var pc = new PcInfo { RamGiB=16, AvailableMiB=14000, CommitFreeMiB=20000 };
+        var reviewed = MemoryPlan.Select(pc, MemoryChoice.Automatic);
+        Expect(!reviewed.SmallPhone && !reviewed.PauseForMemory(pc,false), "comfortable automatic launch");
+        pc.AvailableMiB = 9728;
+        pc.CommitFreeMiB = 9728;
+        var reduced = reviewed.Recheck(pc);
+        Expect(reduced.SmallPhone && !reduced.PauseForMemory(pc,false), "reduced profile fits exactly");
+        pc.AvailableMiB--;
+        Expect(reduced.PauseForMemory(pc,false), "one MiB short on physical RAM");
+        pc.CommitFreeMiB = -1;
+        Expect(reduced.PauseForMemory(pc,false), "a known RAM shortfall is enough");
+        pc.AvailableMiB = -1;
+        Expect(!reduced.PauseForMemory(pc,false), "no warning for absent readings");
+        pc.CommitFreeMiB = 9728;
+        Expect(!reduced.PauseForMemory(pc,false), "unknown RAM and enough commit headroom");
+        pc.CommitFreeMiB--;
+        Expect(reduced.PauseForMemory(pc,false), "a known commit shortfall is enough");
+        pc.AvailableMiB = 9728;
+        Expect(reduced.PauseForMemory(pc,false), "one MiB short on Windows commit");
+        pc.AvailableMiB = pc.CommitFreeMiB = 0;
+        Expect(reduced.PauseForMemory(pc,false), "zero readings are known");
+        Expect(!reduced.PauseForMemory(pc,true) && reduced.PauseForMemory(pc,false),
+            "launch anyway has no effect on the next launch");
+        foreach (var choice in new[] { MemoryChoice.EightGiB, MemoryChoice.FourGiB, MemoryChoice.Original }) {
+            var manual = MemoryPlan.Select(pc,choice).Recheck(pc);
+            Expect(!manual.PauseForMemory(pc,false), "manual choice never pauses " + choice);
+        }
+        pc.AvailableMiB = pc.CommitFreeMiB = 18000;
+        pc.CacheMiB = 4096;
+        var retry = reduced.Recheck(pc);
+        Expect(!retry.PauseForMemory(pc,false) && retry.SmallPhone && retry.CacheMiB == 2048,
+            "recovery allows retry without raising the requested memory");
+        pc.RamGiB = 32;
+        pc.AvailableMiB = 12000;
+        pc.CacheMiB = 2048;
+        var large = MemoryPlan.Select(pc, MemoryChoice.Automatic).Recheck(pc);
+        Expect(!large.SmallPhone && large.PauseForMemory(pc,false), "use the final profile estimate on larger hosts");
+    }
+
     // Two 8-core L3 groups, two logical processors per physical core.
     const int CacheOffset = 16 * 48;
     const ulong SystemMask = 0xffffffffUL;
@@ -169,6 +210,7 @@ public static class ChecksTest
             measured.Cpu = cpu;
             Expect(!Checks.PreferLargeCache(measured), "unmeasured processor");
         }
+        CheckMemoryPause();
         Expect(Checks.CacheBudget(16, 16000, 40000) == 2048, "16 GiB tier");
         var constrained = new PcInfo { RamGiB=16, AvailableMiB=11000, CommitFreeMiB=19000 };
         var automatic = MemoryPlan.Select(constrained, MemoryChoice.Automatic);

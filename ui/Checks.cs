@@ -60,6 +60,12 @@ namespace Lite
             // Do not increase either allocation after review, even on a long download.
             return new MemoryPlan(choice, SmallPhone || current.SmallPhone, Math.Min(CacheMiB, current.CacheMiB));
         }
+
+        internal bool PauseForMemory(PcInfo pc, bool launchAnyway)
+        {
+            return choice == MemoryChoice.Automatic && !launchAnyway &&
+                Checks.BelowBudget(pc, Checks.ProfileEstimateMiB(pc, CacheMiB, SmallPhone));
+        }
     }
 
     // Advisory preflight. Inspect on a worker thread. Nothing here boots a distro or edits settings.
@@ -97,9 +103,13 @@ namespace Lite
 
         internal static bool MemoryTight(PcInfo pc,bool smallPhone=false)
         {
-            int floor = LaunchEstimateMiB(MinimumCacheMiB,smallPhone);
-            return (pc.AvailableMiB >= 0 && pc.AvailableMiB < floor)
-                || (pc.CommitFreeMiB >= 0 && pc.CommitFreeMiB < floor);
+            return BelowBudget(pc, LaunchEstimateMiB(MinimumCacheMiB,smallPhone));
+        }
+
+        internal static bool BelowBudget(PcInfo pc, int estimate)
+        {
+            return (pc.AvailableMiB >= 0 && pc.AvailableMiB < estimate)
+                || (pc.CommitFreeMiB >= 0 && pc.CommitFreeMiB < estimate);
         }
 
         internal static int ProfileEstimateMiB(PcInfo pc, int cacheMiB, bool smallPhone)

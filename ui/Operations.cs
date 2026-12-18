@@ -81,7 +81,7 @@ namespace Lite {
                 else secondary.Text="Please keep this window open.";
             });
         }
-        internal async void Operate(string operation,string folder,MemoryPlan plan=null) {
+        internal async void Operate(string operation,string folder,MemoryPlan plan=null,bool launchAnyway=false) {
             if(busy) return;
             bool smallPhone=false;
             var launch=LaunchResult.Requested;
@@ -102,6 +102,7 @@ namespace Lite {
             clock=Stopwatch.StartNew();timer.Start();
             Exception error=null;
             string memoryAdvice=null;
+            PcInfo paused=null;
             try {
                 await Task.Run(()=>rt.Ensure(installer,Status,token));
                 token.ThrowIfCancellationRequested();
@@ -115,20 +116,23 @@ namespace Lite {
                     Save("builder",build); Save("setup"); target=null;
                 }
                 if(operation=="launch"){
-                    cancel.IsEnabled=false; Status("Starting the emulator",-1);
                     // The first download or a long review can change available memory.
                     // Never exceed the amount shown on the review screen.
                     var memory=new PcInfo();
                     Checks.UpdateMemory(memory);
                     plan=plan.Recheck(memory);
-                    smallPhone=plan.SmallPhone;
-                    cache=plan.CacheMiB;
-                    memoryAdvice=Checks.MemoryAdvice(memory,cache,smallPhone);
-                    if(memoryAdvice!=null) Banner(memoryAdvice,true);
-                    var session=new LaunchSettings(graphics,statistics,translator,rt.HasNative,localCpu);
-                    launch=await Task.Run(()=>rt.StartPhone(folder,cache,session,smallPhone));
+                    if(plan.PauseForMemory(memory,launchAnyway)) paused=memory;
+                    else {
+                        cancel.IsEnabled=false; Status("Starting the emulator",-1);
+                        smallPhone=plan.SmallPhone;
+                        cache=plan.CacheMiB;
+                        memoryAdvice=Checks.MemoryAdvice(memory,cache,smallPhone);
+                        if(memoryAdvice!=null) Banner(memoryAdvice,true);
+                        var session=new LaunchSettings(graphics,statistics,translator,rt.HasNative,localCpu);
+                        launch=await Task.Run(()=>rt.StartPhone(folder,cache,session,smallPhone));
+                    }
                 }
-                if(operation!="runtime" && launch!=LaunchResult.Reopened)RememberPhone(folder);
+                if(paused==null && operation!="runtime" && launch!=LaunchResult.Reopened)RememberPhone(folder);
             } catch(Exception ex) { error=ex; }
             finally {timer.Stop();busy=false;making=false;cancellation.Dispose();cancellation=null;}
             if(error!=null) {
@@ -143,6 +147,8 @@ namespace Lite {
                 else Add(Btn("Runtime options",RuntimePage,true),16);
                 return;
             }
+            // No background task, timer or cancellation token survives the pause.
+            if(paused!=null){ShowMemoryPause(folder,paused,plan);return;}
             if(operation=="make"){Review(folder);return;}
             if(operation=="runtime"){
                 Header("RUNTIME","Runtime verified","All 195 files passed the integrity check. You can open a phone or create one on this PC.",Home);

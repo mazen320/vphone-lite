@@ -254,6 +254,29 @@ namespace Lite {
                 Expect(help.Contains("Available RAM") && help.Contains("Windows commit") && help.Contains("Close unused apps"),
                     "Memory warning and readings missing from accessible help");
                 Render(l,"launch-very-low",710,475);
+                var paused=new PcInfo {RamGiB=16,AvailableMiB=9000,CommitFreeMiB=9727};
+                var pausedPlan=MemoryPlan.Select(paused,MemoryChoice.Automatic);
+                l.ShowMemoryPause(@"D:\Phones\iPhone 16",paused,pausedPlan);
+                Render(l,"launch-memory-recheck",710,475);
+                var pauseValues=body.Children.OfType<Border>().Select(b=>b.Child).OfType<DockPanel>()
+                    .SelectMany(row=>row.Children.OfType<TextBlock>()).Select(t=>t.Text).ToArray();
+                Expect(pauseValues.Any(t=>t.Contains("728 MiB below estimate")) &&
+                    pauseValues.Any(t=>t.Contains("1 MiB below estimate")),"Show both launch shortfalls in MiB");
+                var pauseOptions=((StackPanel)action.Content).Children.OfType<Button>().ToArray();
+                Expect(pauseOptions.Length==2 && pauseOptions[0].Content.ToString()=="Launch anyway" &&
+                    pauseOptions[1].Content.ToString()=="Recheck and launch","Launch alternatives missing");
+                var pauseBack=(Button)l.Win.FindName("Back");
+                Expect(pauseBack.Visibility==Visibility.Visible && pauseBack.IsEnabled,"Leave memory review without launching");
+                foreach(var option in pauseOptions) {
+                    var area=option.TransformToAncestor((Grid)l.Win.Content).TransformBounds(new Rect(option.RenderSize));
+                    Expect(option.IsEnabled && area.Width>=100 && area.Right<=710 && area.Bottom<=475,
+                        "Launch options must remain accessible at the minimum size");
+                }
+                paused.AvailableMiB=-1;
+                l.ShowMemoryPause(@"D:\Phones\iPhone 16",paused,pausedPlan);
+                Expect(body.Children.OfType<Border>().Select(b=>b.Child).OfType<DockPanel>()
+                    .SelectMany(row=>row.Children.OfType<TextBlock>()).Any(t=>t.Text=="Unknown"),
+                    "Missing readings must not display a false deficit");
                 pc.RamGiB=32; pc.AvailableMiB=12000;
                 l.ShowReady(@"D:\Phones\iPhone 16",pc,18L<<30);
                 Expect(!fourGiB() && memoryWarning().Contains("4 GiB phone"),"Larger PCs retain the usual guest and warning");
