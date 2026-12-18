@@ -1,0 +1,186 @@
+diff --git a/tcg/tcg.c b/tcg/tcg.c
+--- a/tcg/tcg.c
++++ b/tcg/tcg.c
+@@ -94,8 +94,15 @@
+     DebugFrameFDEHeader fde;
+ } DebugFrameHeader;
+ 
++#if defined(VPHONE_LITE_COMPACT_TB) && !defined(CONFIG_PLUGIN)
++#define VPHONE_LITE_KEEP_HOST_TEMPS 1
++#endif
++
+ struct TCGLabelQemuLdst {
+     bool is_ld;             /* qemu_ld: true, qemu_st: false */
++#ifdef VPHONE_LITE_KEEP_HOST_TEMPS
++    uint8_t lite_keep_mask; /* R10/R11 live across a scalar memory access */
++#endif
+     MemOpIdx oi;
+     TCGType type;           /* result type of a load */
+     TCGReg addr_reg;        /* reg index for guest virtual addr */
+@@ -5733,10 +5740,22 @@
+         tcg_reg_alloc_bb_end(s, i_allocated_regs);
+     } else {
+         if (def->flags & TCG_OPF_CALL_CLOBBER) {
++            TCGRegSet clobbers = tcg_target_call_clobber_regs;
++
+             assert_carry_dead(s);
+-            /* XXX: permit generic clobber register list ? */
++#ifdef VPHONE_LITE_KEEP_HOST_TEMPS
++            /* Preserve the normal liveness and global sync requirements.
++             * Only the code for a TLB miss needs to save these registers. */
++            if (lite_keep_temps &&
++                (op->opc == INDEX_op_qemu_ld || op->opc == INDEX_op_qemu_st) &&
++                TCGOP_TYPE(op) <= TCG_TYPE_I64 &&
++                (get_memop(op->args[2]) & MO_SIZE) <= MO_64) {
++                tcg_regset_reset_reg(clobbers, TCG_REG_R10);
++                tcg_regset_reset_reg(clobbers, TCG_REG_R11);
++            }
++#endif
+             for (i = 0; i < TCG_TARGET_NB_REGS; i++) {
+-                if (tcg_regset_test_reg(tcg_target_call_clobber_regs, i)) {
++                if (tcg_regset_test_reg(clobbers, i)) {
+                     tcg_reg_free(s, i, i_allocated_regs);
+                 }
+             }
+@@ -7467,6 +7486,19 @@
+     if (i < 0) {
+         return i;
+     }
++#ifdef VPHONE_LITE_KEEP_HOST_TEMPS
++    if (unlikely(lite_keep_temps && qemu_loglevel_mask(CPU_LOG_TB_OP) &&
++                 qemu_log_in_addr_range(pc_start))) {
++        TCGLabelQemuLdst *lb;
++
++        QSIMPLEQ_FOREACH(lb, &s->ldst_labels, next) {
++            if (lb->lite_keep_mask) {
++                qemu_log("lite-keep %s mask=%u\n", lb->is_ld ? "ld" : "st",
++                         (unsigned)lb->lite_keep_mask);
++            }
++        }
++    }
++#endif
+     if (vts) {
+         vts->ldst += tcg_current_code_size(s) - vts_at;
+         vts_at = tcg_current_code_size(s);
+diff --git a/tcg/i386/tcg-target.c.inc b/tcg/i386/tcg-target.c.inc
+--- a/tcg/i386/tcg-target.c.inc
++++ b/tcg/i386/tcg-target.c.inc
+@@ -2266,6 +2266,66 @@
+     tcg_out8(s, 1);
+ }
+ 
++#ifdef VPHONE_LITE_KEEP_HOST_TEMPS
++static bool lite_keep_temps;
++
++/*
++ * The Win64 scalar fast path uses RCX/RDX for the TLB lookup and writes
++ * only the explicit load result. At emission time dead inputs have been
++ * released and outputs assigned. Never restore over a load result, even
++ * when it shares a register with the original address. A live store
++ * operand or address must survive the helper like any other live value.
++ * new_ldst_label zeroes the mask, including for all two-register accesses.
++ */
++static void lite_record_temps(TCGContext *s, TCGLabelQemuLdst *l)
++{
++    if (lite_keep_temps && l->type <= TCG_TYPE_I64 &&
++        (get_memop(l->oi) & MO_SIZE) <= MO_64) {
++        for (int i = 0; i < 2; i++) {
++            TCGReg r = TCG_REG_R10 + i;
++
++            if (s->reg_to_temp[r] && !(l->is_ld && r == l->datalo_reg)) {
++                l->lite_keep_mask |= 1u << i;
++            }
++        }
++    }
++}
++
++/*
++ * Use the last two slots of the reserved outgoing argument area. A scalar
++ * Win64 store helper has five arguments (32 bytes of shadow space and one
++ * 8-byte stack argument). Loads have four. These slots cannot overlap the
++ * spill frame which starts at TCG_STATIC_CALL_ARGS_SIZE. Keep RSP fixed.
++ */
++static void lite_slow_temps(TCGContext *s, const TCGLabelQemuLdst *l,
++                            bool restore)
++{
++    const int base = TCG_STATIC_CALL_ARGS_SIZE - 16;
++
++    QEMU_BUILD_BUG_ON(TCG_TARGET_REG_BITS != 64);
++    QEMU_BUILD_BUG_ON(TCG_REG_R11 != TCG_REG_R10 + 1);
++    QEMU_BUILD_BUG_ON(ARRAY_SIZE(tcg_target_call_iarg_regs) != 4);
++    QEMU_BUILD_BUG_ON(TCG_TARGET_CALL_STACK_OFFSET != 32);
++    QEMU_BUILD_BUG_ON(TCG_STATIC_CALL_ARGS_SIZE < 32 + 8 + 16);
++
++    for (int i = 0; i < 2; i++) {
++        TCGReg r = TCG_REG_R10 + i;
++        int ofs = base + 8 * i;
++
++        if (l->lite_keep_mask & (1u << i)) {
++            if (restore) {
++                tcg_out_ld(s, TCG_TYPE_I64, r, TCG_REG_CALL_STACK, ofs);
++            } else {
++                tcg_out_st(s, TCG_TYPE_I64, r, TCG_REG_CALL_STACK, ofs);
++            }
++        }
++    }
++}
++#else
++#define lite_record_temps(s, l) ((void)0)
++#define lite_slow_temps(s, l, restore) ((void)0)
++#endif
++
+ /*
+  * Generate code for the slow path for a load at the end of block
+  */
+@@ -2280,9 +2340,11 @@
+         tcg_patch32(label_ptr[1], s->code_ptr - label_ptr[1] - 4);
+     }
+ 
++    lite_slow_temps(s, l, false);
+     tcg_out_ld_helper_args(s, l, &ldst_helper_param);
+     tcg_out_branch(s, 1, qemu_ld_helpers[opc & MO_SIZE]);
+     tcg_out_ld_helper_ret(s, l, false, &ldst_helper_param);
++    lite_slow_temps(s, l, true);
+ 
+     tcg_out_jmp(s, l->raddr);
+     return true;
+@@ -2302,8 +2364,10 @@
+         tcg_patch32(label_ptr[1], s->code_ptr - label_ptr[1] - 4);
+     }
+ 
++    lite_slow_temps(s, l, false);
+     tcg_out_st_helper_args(s, l, &ldst_helper_param);
+     tcg_out_branch(s, 1, qemu_st_helpers[opc & MO_SIZE]);
++    lite_slow_temps(s, l, true);
+ 
+     tcg_out_jmp(s, l->raddr);
+     return true;
+@@ -2621,6 +2685,7 @@
+         ldst->type = type;
+         ldst->datalo_reg = data;
+         ldst->datahi_reg = -1;
++        lite_record_temps(s, ldst);
+         ldst->raddr = tcg_splitwx_to_rx(s->code_ptr);
+     }
+ }
+@@ -2775,6 +2840,7 @@
+         ldst->type = type;
+         ldst->datalo_reg = data;
+         ldst->datahi_reg = -1;
++        lite_record_temps(s, ldst);
+         ldst->raddr = tcg_splitwx_to_rx(s->code_ptr);
+     }
+ }
+@@ -5474,6 +5540,12 @@
+ static void tcg_target_init(TCGContext *s)
+ {
+     const char *index_mode = getenv("VPHONE_LITE_TLB_INDEX");
++#ifdef VPHONE_LITE_KEEP_HOST_TEMPS
++    const char *keep = getenv("VPHONE_LITE_KEEP_TEMPS");
++
++    lite_keep_temps = keep && !strcmp(keep, "1") &&
++                      TCG_REG_L0 == TCG_REG_RCX && TCG_REG_L1 == TCG_REG_RDX;
++#endif
+     lite_tlb_index = TCG_TARGET_REG_BITS == 64 && have_bmi2 &&
+                      index_mode && !strcmp(index_mode, "1");
+     tcg_target_available_regs[TCG_TYPE_I32] = ALL_GENERAL_REGS;

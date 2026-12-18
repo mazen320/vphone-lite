@@ -6,6 +6,23 @@ See the [longer-block experiment](LONGER.md) for conditional branch exits, alias
 
 The [block entry experiments](ENTRY.md) include an interrupt test and a user-mode fixture that checks PC-relative addresses through two live aliases.
 
+## Live registers across memory accesses
+
+The [Windows x64 experiment](../../native/keep-temps.patch) lets the allocator keep live values in R10 and R11 across scalar guest memory operations. The fast address lookup uses RCX and RDX and the load writes its assigned result register. A miss calls a helper that can overwrite caller-saved registers. Each helper stub saves the live subset in two unused slots at the end of the reserved outgoing call area. The stub restores them after collecting any load result. It never restores over the destination of a load.
+
+This keeps the existing global state synchronization before potential faults. It targets spills and reloads when the translator runs short of registers. A cost is more machine code in the slow path. Paired operations, other helpers and other host architectures retain their previous handling. The switch is off by default.
+
+Run the [focused test](keep_temps.py) against the same developer binary with the runtime libraries on the path. It checks individual registers and both store readbacks across ten pairs of cold and warm accesses. The source and destination are on separate pages. Narrow writes must leave the surrounding bytes intact. An instruction trace filtered to the first loop confirms the allocator actually kept values across the initial load and store. A mask of 1 represents R10, 2 represents R11 and 3 represents both. The trace describes emitted code. It does not count runtime hits or misses.
+
+```powershell
+python -B tests/tcg/keep_temps.py $candidate
+foreach ($cache in 1,64,3072) {
+    python -B tests/tcg/bench.py $candidate --profile keep-temps --cache $cache --rounds 1 --samples 1
+}
+```
+
+The main harness separately checks memory aliases, relinking, indirect control flow and flags at precise faults. Passing synthetic checks cannot establish an iOS speedup.
+
 ## Single-bit branches
 
 Read the [generated code sizes and two batches of loop timings](BRANCHES.md) before interpreting the results.
