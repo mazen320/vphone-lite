@@ -17,6 +17,8 @@ All 16 measured Settings drags ran for 12 seconds each. Each sent 900 move comma
 
 The change did not consistently improve either workload. The off runs had 54 gaps in 96 seconds and the on runs had 73. Background CPU load varied across boots. In particular, 16 of the 22 inset gaps with the switch on came from bit2 alone. The results support keeping the prototype disabled.
 
+The [return timing analysis](TURNS.md#follow-up-with-display-command-timing) shows how the 88 long intervals at the top turns line up with incoming display commands.
+
 ## Split the long intervals
 
 All 127 gaps have a first-command offset. Only 79 had exactly one of each marker in chronological order, making a full breakdown possible. The other 48 contained two command reads and one completed dependency check. Their shorter spans are left blank. No attempt was made to guess which frame each event belonged to.

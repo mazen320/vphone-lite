@@ -4,6 +4,25 @@
 
 17 December 2026 · Ryzen 9 9950X3D · 64 GB installed · RTX 3080 · Windows 11 x64 · iPhone 16 · iOS 27.0.1 · 860 × 1864 · Standard graphics · 4 GiB phone · 2 GiB code cache · eight application CPUs and the SEP
 
+## Follow-up with display command timing
+
+On 18 December we repeated the 500 ms test on the same PC. We checked the 16 measured drags from the [display command test](COMMANDS.md) and the eight from the [refresh rate test](PACING.md). Each group below includes the same six boots. All scored drags ran on the CPU group with 96 MiB of L3. Each drag lasted 12 seconds and delivered all 900 moves. The two tests used different developer builds and settings. These totals describe where pauses occurred within a gesture. The builds are unsuitable for a direct performance comparison.
+
+| Start | Drags | Returns within a long gap | Opposite turns within a long gap | Long gaps away from turns | Median gap at a return |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Top | 12 | 132/132 | 0/144 | 25 | 81.425 ms |
+| Inset | 12 | 19/132 | 2/144 | 15 | 65.948 ms |
+
+Each top return overlapped a presentation gap of at least 50 ms. These gaps began **35.0 to 69.5 ms before** the scheduled return. They ended 9.2 to 57.1 ms after it. The delay was already underway before the input changed direction. The app might also have reached the end of its scrollable content before the simulated finger reached its destination. Keep both starting positions in future comparisons. See the [touch trace](HID.md) for a run where this pattern was less consistent.
+
+For the eight top drags with [version 2 command timestamps](command-gaps.csv), the first complete display command reached the host reader **after** the scheduled return in 87 of 88 overlapping intervals. The median offset was +15.6 ms. The median offset of the first entry into display presentation was +25.6 ms. These are independent medians. Earlier queued work, reader scheduling and guest frame production are still unresolved. In the four top drags with version 3, all 44 returns also fell inside long gaps between first encodes. The pattern was already present before the final presentation call.
+
+### Recheck the follow-up
+
+The [relative intervals](turn-intervals.csv) come from `export.py --gaps`. Join them to [commands.csv](commands.csv) and [encodes.csv](encodes.csv) by `run` and `round`, keeping rounds without a long gap. Use the half-open interval rule below. For each turn group, count overlaps separately and divide by the number of scheduled turns, including those outside long gaps. No long gap here covers more than one turn. Every scheduled turn lies between the first and last recorded presentation calls.
+
+For the command offsets, number intervals from one within each drag in file order. Join the version 2 rows by `run`, `round` and `gap`. For a return at `t` milliseconds, subtract `t` from `start_ms` and add `first_command_us / 1000` or `first_request_us / 1000`. The two exports round independently to microseconds. The smallest absolute command offset was 0.513 ms. For the separate version 3 check, use consecutive `first_encode` timestamps from the private stage report. The per-second CSV alone cannot recover the exact endpoints.
+
 ## Same movements, different starting positions
 
 The [individual drags](fixed-tlb.csv) follow the tap tests on the first control and experimental boots. Both used the [same developer binary](../tcg/FIXED.md#reproduce). Control uses dynamic tables. Direct uses the embedded tables and the shorter memory lookup. Windows could use all 32 hardware threads. The large group restricted the process to eight physical cores with 96 MiB of shared L3.

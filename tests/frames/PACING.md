@@ -15,7 +15,7 @@ We ran one boot per mode with two 12-second drags from the top of the list and t
 | 120 Hz | Top | 1,850 | 77.1 | 60–81 | 166 | 26 | 106.183 ms |
 | 120 Hz | Inset | 1,895 | 79.0 | 72–86 | 332 | 1 | 51.184 ms |
 
-The 60 Hz boot averaged 80.6 first encodes per second and had 39 intervals of at least 50 ms. The 120 Hz boot had 27, including 26 near the top. The lower count came mainly from the inset drags. With only one boot per setting, in that order, we cannot separate refresh mode from run-to-run variation.
+The 60 Hz boot averaged 80.6 first encodes per second and had 39 intervals of at least 50 ms. The 120 Hz boot had 27, including 26 near the top. The lower count came mainly from the inset drags. [The timing of the pauses](TURNS.md#follow-up-with-display-command-timing) also depended on the direction of the gesture. With only one boot per setting, in that order, we cannot separate refresh mode from run-to-run variation.
 
 A **first encode** is the renderer's first successful encode after a new frame signal. Total signals, first encodes, commits and presentation calls matched in each series. The renderer recorded zero redraws. Multiple signals can carry identical pixels. The counters can exceed 60 even in the 60 Hz mode. We did not measure physical scanout or the rate of distinct visible images.
 
