@@ -112,7 +112,7 @@ def timing(q, uart):
     return [round(median(s), 4) for s in samples]
 
 
-def translation_size(q, page):
+def translation_size(q, page, stride):
     """Read the aggregate only after timing, including the small EL1 driver."""
     report = q.cmd("human-monitor-command", **{"command-line": "info jit"})["return"]
 
@@ -127,12 +127,12 @@ def translation_size(q, page):
     packed = value("Lite packed blocks")
     if (value("Lite page PC") != mode or bool(active) != bool(mode)
             or bool(packed) != (mode == 2) or packed > active
-            or value("TB record stride") != 256 or value("TB flush count") != 0):
+            or value("TB record stride") != stride or value("TB flush count") != 0):
         raise RuntimeError("Unexpected PC mode, block counts or cache reset")
     return [value("gen code size"), value("TB count"), active, packed]
 
 
-def compare(exe, output, packed=False):
+def compare(exe, output, packed=False, stride=256):
     modes = [("0", "0"), ("1", "0"), ("packed", "0")] if packed else [
         ("0", "0"), ("0", "1"), ("1", "0"), ("1", "1")]
     size_fields = ["used_bytes", "blocks", "page_blocks", "packed_blocks"] if packed else []
@@ -149,7 +149,7 @@ def compare(exe, output, packed=False):
                     def trial(q, uart):
                         times = timing(q, uart)
                         if packed:
-                            times.extend(translation_size(q, page))
+                            times.extend(translation_size(q, page, stride))
                         return times
 
                     values = edge.with_guest(exe, sample, settings, trial, cache=64)
@@ -162,6 +162,8 @@ def main():
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--timings", type=Path, help="Also save synthetic branch timings in a new CSV")
     parser.add_argument("--packed", action="store_true", help="Check packed exits and compare PC modes")
+    parser.add_argument("--stride", type=int, choices=(192, 256), default=256,
+                        help="Expected TB record size for --packed --timings")
     args = parser.parse_args()
     exe = args.candidate.resolve(strict=True)
     normal, folded = (poll_sizes(exe, i) for i in (0, 1))
@@ -176,7 +178,7 @@ def main():
         print(f"Page PC {page}, folded poll {fold}")
         edge.with_guest(exe, ring(), {PC: str(page), POLL: str(fold)}, interrupt, cache=64)
     if args.timings:
-        compare(exe, args.timings, args.packed)
+        compare(exe, args.timings, args.packed, args.stride)
 
 
 if __name__ == "__main__":

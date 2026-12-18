@@ -6,6 +6,8 @@ work=${1:-"$lite/.build/pair"}
 jobs=${JOBS:-8}
 fixed_tlb=${LITE_BUILD_FIXED_TLB:-0}
 stages=${LITE_BUILD_STAGES:-0}
+narrow=${LITE_BUILD_NARROW:-0}
+[[ $narrow == 0 || $narrow == 1 ]] || { echo 'Expected LITE_BUILD_NARROW=0 or 1' >&2; exit 1; }
 edges=${LITE_BUILD_EDGES:-0}
 [[ $edges == 0 || $edges == 1 ]] || { echo 'Expected LITE_BUILD_EDGES=0 or 1' >&2; exit 1; }
 timing=${LITE_BUILD_TRANSLATION_TIME:-0}
@@ -60,7 +62,7 @@ if [[ $timing == 1 ]]; then cpu_patches+=(translation-time); fi
 if [[ $fixed_tlb == 1 ]]; then cpu_patches+=(fixed-tlb); fi
 if [[ $lazy_code == 1 ]]; then cpu_patches+=(lazy-code); fi
 if [[ $edges == 1 ]]; then cpu_patches+=(edge-coverage entry-census); fi
-cpu_patches+=(page-pc fold-poll packed-pc)
+cpu_patches+=(page-pc fold-poll packed-pc jump-span)
 apply_cpu_patches() {
     local repo=$1 patch
     shift
@@ -74,6 +76,9 @@ apply_cpu_patches() {
     export GIT_INDEX_FILE="$(cygpath -am "$work/patch-check.index")"
     git -C source/external/qemu-vphone read-tree HEAD
     apply_cpu_patches source/external/qemu-vphone --cached
+    if [[ $narrow == 1 ]]; then
+        git -C source/external/qemu-vphone apply --cached "$lite/native/narrow-links.patch"
+    fi
 )
 build_one reference
 apply_cpu_patches "$cpu"
@@ -84,6 +89,7 @@ if [[ $stages == 1 ]]; then
     cp "$lite/tests/frames/stages.rs" "$renderer/crates/reims-vgpu-vulkan/src/lite_stages.rs"
 fi
 build_one candidate
+python -B "$lite/tests/tcg/jump_span.py" candidate/qemu-system-aarch64.exe
 arena_args=()
 if [[ $timing == 1 ]]; then
     arena_args+=(--translations)
@@ -129,3 +135,35 @@ if [[ $lazy_code == 1 ]]; then
         --profile lazy-code --cache 64 --rounds 1 --samples 2
 fi
 sha256sum reference/*.exe candidate/*.exe
+
+# Optional third build. Preserve both tested binaries and only rebuild affected
+# objects in the candidate's build tree. Do not use this executable as a default.
+if [[ $narrow == 1 ]]; then
+    git -C "$cpu" apply "$lite/native/narrow-links.patch"
+    ninja -C out/qemu-release -j "$jobs" qemu-system-aarch64.exe
+    mkdir narrow
+    cp out/qemu-release/qemu-system-aarch64.exe narrow/
+    compact=candidate/qemu-system-aarch64.exe
+    smaller=narrow/qemu-system-aarch64.exe
+    python -B "$lite/tests/tcg/jump_span.py" "$smaller"
+    for cache in 256 3072; do
+        python -B "$lite/tests/tcg/arena.py" "$compact" "$smaller" --narrow --cache "$cache"
+    done
+    for cache in 1 64 3072; do
+        python -B "$lite/tests/tcg/relink.py" "$compact" "$smaller" --cache "$cache"
+        python -B "$lite/tests/tcg/page_pc.py" "$smaller" --cache "$cache" --packed
+        python -B "$lite/tests/tcg/bench.py" "$smaller" --profile linked5 \
+            --cache "$cache" --rounds 1 --samples 1
+    done
+    for layout in inline recycle; do
+        python -B "$lite/tests/tcg/relink.py" "$smaller" --cache 1 --layout "$layout"
+    done
+    python -B "$lite/tests/tcg/recycle.py" "$smaller" --reference "$compact"
+    python -B "$lite/tests/tcg/entry.py" "$smaller" --packed
+    python -B "$lite/tests/tcg/longer.py" "$compact" "$smaller" \
+        --rounds 2 --samples 2 --remap --frequent --linked
+    if [[ $lazy_code == 1 ]]; then
+        python -B "$lite/tests/tcg/code_commit.py" "$smaller" --trim
+    fi
+    sha256sum "$smaller"
+fi

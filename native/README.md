@@ -44,6 +44,10 @@ On the pinned native x64 backend, direct jumps store their destination in a disp
 
 The separate Windows record area grows in 256 KiB steps. Its reservation and the executable cache capacity stay unchanged. This can reduce memory pressure on large workloads. The [controlled tests](../tests/tcg/README.md#translation-record-memory) also measured timing regressions, so the original translator remains the default.
 
+### Narrow links
+
+Set `LITE_BUILD_NARROW=1` to build a separate Windows x64 executable in `narrow/` after the usual pair. It uses [192-byte records](../tests/tcg/NARROW.md) on the tested cache sizes. The script checks the additional layout against the 256-byte candidate and rewrites live ARM64 links in a test guest. To collect packed branch timings from the narrow build use `entry.py --packed --timings <new.csv> --stride 192`. The ordinary candidate and the launcher default remain unchanged.
+
 ### Calls with changing destinations
 
 **Compact · Test call cache** asks each virtual CPU to remember 256 recent branch targets in a 2 KiB table. This is experimental. A hit on the original shared slot skips the second lookup. On a mismatch, the extra lookup can avoid a call to the slower helper when a site alternates between targets. The table stores validated single-page blocks. The generated code still checks the executable TLB mapping, full host address, invalidation bit and translation keys. A full flush or partial recycle clears each CPU's table before block memory is reused. Ordinary code invalidation prevents a stale block from matching.

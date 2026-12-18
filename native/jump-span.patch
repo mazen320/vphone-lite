@@ -1,0 +1,49 @@
+diff --git a/include/tcg/tcg.h b/include/tcg/tcg.h
+--- a/include/tcg/tcg.h
++++ b/include/tcg/tcg.h
+@@ -656,6 +656,7 @@
+ 
+ size_t tcg_code_size(void);
+ size_t tcg_code_capacity(void);
++size_t tcg_code_span(void);
+ 
+ /**
+  * tcg_tb_insert:
+diff --git a/tcg/region.c b/tcg/region.c
+--- a/tcg/region.c
++++ b/tcg/region.c
+@@ -1168,6 +1168,16 @@ size_t tcg_code_size(void)
+     return total;
+ }
+ 
++/*
++ * Address span of all regions, fixed at initialization. Interior guard
++ * pages and high-water margins consume branch displacement even though
++ * they contribute no usable code capacity.
++ */
++size_t tcg_code_span(void)
++{
++    return region.total_size;
++}
++
+ /*
+  * Returns the code capacity (in bytes) of the entire cache, i.e. including all
+  * regions.
+diff --git a/tcg/i386/tcg-target.c.inc b/tcg/i386/tcg-target.c.inc
+--- a/tcg/i386/tcg-target.c.inc
++++ b/tcg/i386/tcg-target.c.inc
+@@ -2828,13 +2828,8 @@
+ /* vphone-linux: the code buffer is larger than a direct jump reaches. */
+ static bool vphone_far_tb(void)
+ {
+-    static int on = -1;
+-
+-    if (unlikely(on < 0)) {
+-        on = tcg_code_capacity() > (size_t)INT32_MAX;
+-    }
+-    return on;
++    return tcg_code_span() > (size_t)INT32_MAX;
+ }
+ 
+ static void tcg_out_goto_tb(TCGContext *s, int which)
+ {

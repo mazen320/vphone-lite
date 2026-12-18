@@ -45,6 +45,7 @@ jobs:
           LITE_BUILD_FIXED_TLB: 1
           LITE_BUILD_STAGES: 1
           LITE_BUILD_EDGES: 1
+          LITE_BUILD_NARROW: 1
           LITE_BUILD_TRANSLATION_TIME: 1
           LITE_BUILD_LAZY_CODE: 1
         run: |

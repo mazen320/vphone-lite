@@ -1,0 +1,517 @@
+diff --git a/include/exec/translation-block.h b/include/exec/translation-block.h
+--- a/include/exec/translation-block.h
++++ b/include/exec/translation-block.h
+@@ -16,25 +16,36 @@
+ #define TB_PAGE_ADDR_FMT RAM_ADDR_FMT
+ 
+ /*
+- * Translation Cache-related fields of a TB.
+- * This struct exists just for convenience; we keep track of TB's in a binary
+- * search tree, and the only fields needed to compare TB's in the tree are
+- * @ptr and @size.
+- * Note: the address of search data can be obtained by adding @size to @ptr.
+- */
+-struct tb_tc {
+-    const void *ptr;    /* pointer to the translated code */
+-    size_t size;
+-};
+-
+-/*
+  * Native Windows x64 encodes a direct exit in the instruction stream or
+  * in its adjacent far-jump slot. Neither refers back to jmp_target_addr.
+  * The interpreter and other native backends may keep pointers to it.
+  */
+ #if defined(_WIN64) && defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER)
+ #define VPHONE_LITE_COMPACT_TB 1
+-#endif
++/* Optional build patch. All objects must use the same TB layout. */
++#define VPHONE_LITE_NARROW_TB 1
++#endif
++
++#ifdef VPHONE_LITE_NARROW_TB
++typedef uint32_t TBLink;
++#else
++typedef uintptr_t TBLink;
++#endif
++
++/*
++ * The region tree compares only ptr and size. On Windows x64, tcg_gen_code
++ * returns a nonnegative int on success. Keep the pointer naturally aligned
++ * and use the remaining four bytes for the independently locked list head.
++ */
++struct tb_tc {
++    const void *ptr;
++#ifdef VPHONE_LITE_NARROW_TB
++    uint32_t size;
++    TBLink jmp_list_head;
++#else
++    size_t size;
++#endif
++};
+ 
+ struct TranslationBlock {
+     /*
+@@ -118,7 +129,7 @@
+      * list is protected by the PageDesc lock(s).
+      */
+ 
+-    uintptr_t page_next[2];
++    TBLink page_next[2];
+     tb_page_addr_t page_addr[2];
+ 
+     /* jmp_lock placed here to fill a 4-byte hole. Its documentation is below */
+@@ -138,7 +149,11 @@
+ #define TB_JMP_TAG_MASK 7
+ #define TB_JMP_OFFSET_INVALID 0xffff /* indicates no jump generated */
+     uint16_t jmp_reset_offset[TB_JMP_SLOTS]; /* offset of original jump target */
++#ifdef VPHONE_LITE_NARROW_TB
++    uint16_t jmp_bytes; /* reset minus displacement offset for every exit */
++#else
+     uint16_t jmp_insn_offset[TB_JMP_SLOTS];  /* offset of direct jump insn */
++#endif
+ #ifndef VPHONE_LITE_COMPACT_TB
+     uintptr_t jmp_target_addr[TB_JMP_SLOTS]; /* target address */
+ #endif
+@@ -160,9 +175,11 @@
+      * jmp_lock also protects the CF_INVALID cflag; a jump must not be chained
+      * to a destination TB that has CF_INVALID set.
+      */
+-    uintptr_t jmp_list_head;
+-    uintptr_t jmp_list_next[TB_JMP_SLOTS];
+-    uintptr_t jmp_dest[TB_JMP_SLOTS];
++#ifndef VPHONE_LITE_NARROW_TB
++    TBLink jmp_list_head;
++#endif
++    TBLink jmp_list_next[TB_JMP_SLOTS];
++    TBLink jmp_dest[TB_JMP_SLOTS];
+     /*
+      * vphone-linux cross-page links: for a checked exit n, the host address
+      * of the destination's code when the exit was linked (0: not linked).
+@@ -185,10 +202,61 @@
+     TranslationBlock *vphone_ibr_tb;
+ };
+ 
+-#ifdef VPHONE_LITE_COMPACT_TB
+-/* Recheck the arena stride if the pinned block layout changes. */
+-QEMU_BUILD_BUG_ON(sizeof(TranslationBlock) != 256);
+-#endif
++#ifdef VPHONE_LITE_NARROW_TB
++QEMU_BUILD_BUG_ON(sizeof(TranslationBlock) != 192);
++QEMU_BUILD_BUG_ON(offsetof(TranslationBlock, tc.ptr) != 32);
++QEMU_BUILD_BUG_ON(offsetof(TranslationBlock, jmp_dest) % sizeof(TBLink));
++QEMU_BUILD_BUG_ON(TB_JMP_TAG_MASK != 7 || TB_JMP_SLOTS > 8);
++#define TB_JMP_HEAD(tb) ((tb)->tc.jmp_list_head)
++
++/* Initialized once before any TBs are allocated. Never rebased on flush. */
++typedef struct TBLinkPool {
++    uintptr_t base;
++    size_t span;
++    size_t alignment;
++    unsigned shift;
++} TBLinkPool;
++extern TBLinkPool tb_link_pool;
++void tcg_tb_link_init(void *code_base, size_t code_span);
++#else
++#define TB_JMP_HEAD(tb) ((tb)->jmp_list_head)
++#endif
++
++/*
++ * Only C-side list links use this encoding. CPU exits, jump caches and all
++ * fields read by generated code retain full pointers. The low three bits
++ * still hold the slot or invalidation bit. Biasing the index by one keeps
++ * both NULL (0) and invalidated NULL (1) distinct from the very first TB.
++ */
++static inline TBLink tb_link_encode(const TranslationBlock *tb, unsigned tag)
++{
++#ifdef VPHONE_LITE_NARROW_TB
++    uintptr_t off = (uintptr_t)tb - tb_link_pool.base;
++    uintptr_t index = (off >> tb_link_pool.shift) + 1;
++
++    assert(off <= tb_link_pool.span - sizeof(*tb));
++    assert(!(off & (tb_link_pool.alignment - 1)));
++    assert(index <= (UINT32_MAX >> 3) && tag <= TB_JMP_TAG_MASK);
++    return (TBLink)((index << 3) | tag);
++#else
++    return (uintptr_t)tb | tag;
++#endif
++}
++
++static inline TranslationBlock *tb_link_decode(TBLink link)
++{
++#ifdef VPHONE_LITE_NARROW_TB
++    uintptr_t index = link >> 3;
++
++    if (!index) {
++        return NULL;
++    }
++    return (TranslationBlock *)(tb_link_pool.base +
++                                ((index - 1) << tb_link_pool.shift));
++#else
++    return (TranslationBlock *)(link & ~(uintptr_t)TB_JMP_TAG_MASK);
++#endif
++}
+ 
+ /* The alignment given to TranslationBlock during allocation. */
+ #define CODE_GEN_ALIGN  16
+diff --git a/tcg/tcg.c b/tcg/tcg.c
+--- a/tcg/tcg.c
++++ b/tcg/tcg.c
+@@ -403,6 +403,24 @@
+      * We will check for overflow at the end of the opcode loop in
+      * tcg_gen_code, where we bound tcg_current_code_size to UINT16_MAX.
+      */
++#ifdef VPHONE_LITE_NARROW_TB
++    /*
++     * The x64 emitter always follows the displacement with either no stub
++     * or the same six-byte stub throughout a TB. Measure the spacing here,
++     * before overwriting the temporary instruction offset. Cast to 16 bits
++     * even for a tentative TB that will be retried on overflow.
++     */
++    TranslationBlock *tb = s->gen_tb;
++    uint16_t bytes = (uint16_t)(tcg_current_code_size(s) -
++                                tb->jmp_reset_offset[which]);
++
++    if (unlikely((bytes != 4 && bytes != 10) ||
++                 (tb->jmp_bytes && tb->jmp_bytes != bytes))) {
++        error_report("Unexpected x64 direct jump layout");
++        abort();
++    }
++    tb->jmp_bytes = bytes;
++#endif
+     s->gen_tb->jmp_reset_offset[which] = tcg_current_code_size(s);
+ }
+ 
+@@ -412,7 +430,11 @@
+      * We will check for overflow at the end of the opcode loop in
+      * tcg_gen_code, where we bound tcg_current_code_size to UINT16_MAX.
+      */
++#ifdef VPHONE_LITE_NARROW_TB
++    s->gen_tb->jmp_reset_offset[which] = tcg_current_code_size(s);
++#else
+     s->gen_tb->jmp_insn_offset[which] = tcg_current_code_size(s);
++#endif
+ }
+ 
+ #ifndef VPHONE_LITE_COMPACT_TB
+@@ -1864,18 +1886,21 @@
+     tcg_region_init(tb_size, splitwx, max_threads);
+ }
+ 
+-/*
+- * Allocate TBs right before their corresponding translated code, making
+- * sure that TBs and code are on different cache lines.
+- */
++/* Keep allocation, inline rollback and large pools on the same stride. */
++static inline size_t tb_record_alignment(void)
++{
++#ifdef VPHONE_LITE_NARROW_TB
++    return tb_link_pool.alignment;
++#else
++    return qemu_icache_linesize;
++#endif
++}
++
+ /*
+  * vphone-linux TB arena (Windows; VPHONE_TB_ARENA=0 turns it off, and so does
+  * VPHONE_TB_RECYCLE): the TranslationBlock structures live in memory of their
+- * own instead of in front of their code. With 64-byte alignment the native
+- * Windows x64 arena uses 256 bytes per record (originally 320), and an
+- * average TB's code about 530, and the code buffer cannot pass 2 GiB (the
+- * reach of a direct jump), so the buffer holds about 1.6 times the code
+- * before it is full and every TB is flushed. The arena is reserved once,
++ * own instead of in front of their code. The narrow Windows x64 variant
++ * uses 192 bytes per record at 64-byte alignment. The arena is reserved once,
+  * committed in chunks as threads take them, and starts over with each flush.
+  */
+ #ifdef _WIN32
+@@ -1894,6 +1919,14 @@
+     const char *e = getenv("VPHONE_TB_ARENA"), *r = getenv("VPHONE_TB_RECYCLE");
+     size_t size;
+ 
++#ifdef VPHONE_LITE_NARROW_TB
++    const char *ab = getenv("VPHONE_AB_WHAT");
++
++    /* Recycling identifies inline TBs by their code region. */
++    if (ab && strstr(ab, "tb_recycle")) {
++        return;
++    }
++#endif
+     if (vta_base || (e && *e == '0') || (r && *r && *r != '0')) {
+         return;
+     }
+@@ -1902,9 +1935,42 @@
+     vta_size = vta_base ? size : 0;
+ }
+ 
++#ifdef VPHONE_LITE_NARROW_TB
++TBLinkPool tb_link_pool;
++
++void tcg_tb_link_init(void *code_base, size_t code_span)
++{
++    /*
++     * The arena reservation is all-or-nothing. Disabled, recycled or failed
++     * reservations use the contiguous Windows code allocation, including
++     * gaps between regions. Later commit failures must never switch pools.
++     */
++    uintptr_t base = vta_base ? (uintptr_t)vta_base : (uintptr_t)code_base;
++    size_t span = vta_base ? vta_size : code_span;
++    unsigned shift = span <= (UINT64_C(1) << 35) ? 6 : 7;
++    size_t align = MAX((size_t)1 << shift, (size_t)qemu_icache_linesize);
++
++    /*
++     * With 29 index bits a 64-byte unit spans 32 GiB. Above that, use
++     * 128-byte units through the 64 GiB backend limit. The final unit
++     * cannot hold a 192-byte TB so there is room for the one-based bias.
++     */
++    if (tb_link_pool.base || !base || (base & (align - 1)) ||
++        (align & (align - 1)) || align > VTA_CHUNK ||
++        span < sizeof(TranslationBlock) ||
++        ((span - sizeof(TranslationBlock)) >> shift) >= (UINT32_MAX >> 3)) {
++        error_report("TCG cannot represent this translation block pool");
++        exit(1);
++    }
++    tb_link_pool = (TBLinkPool) {
++        .base = base, .span = span, .alignment = align, .shift = shift,
++    };
++}
++#endif
++
+ static TranslationBlock *vta_alloc(TCGContext *s)
+ {
+-    size_t stride = ROUND_UP(sizeof(TranslationBlock), qemu_icache_linesize);
++    size_t stride = ROUND_UP(sizeof(TranslationBlock), tb_record_alignment());
+     unsigned gen = qatomic_read(&vta_gen);
+     TranslationBlock *tb;
+     bool unfinished;
+@@ -1926,7 +1992,7 @@
+     if (unfinished) {
+         tb = vta_last_tb;
+     } else {
+-        if (vta_cur + stride > vta_end) {
++        if (!vta_cur || (size_t)(vta_end - vta_cur) < stride) {
+             size_t off = qatomic_fetch_add(&vta_next, (size_t)VTA_CHUNK);
+ 
+             if (off + VTA_CHUNK > vta_size ||
+@@ -1962,7 +2028,7 @@
+     if (!vta_base)
+ #endif
+     {
+-        to -= ROUND_UP(sizeof(*tb), qemu_icache_linesize);
++        to -= ROUND_UP(sizeof(*tb), tb_record_alignment());
+     }
+     qatomic_set(&s->code_gen_ptr, (void *)to);
+ }
+@@ -1978,7 +2044,7 @@
+ 
+ TranslationBlock *tcg_tb_alloc(TCGContext *s)
+ {
+-    uintptr_t align = qemu_icache_linesize;
++    uintptr_t align = tb_record_alignment();
+     TranslationBlock *tb;
+     void *next;
+ 
+@@ -7292,9 +7358,14 @@
+ 
+     /* Initialize goto_tb jump offsets. */
+     QEMU_BUILD_BUG_ON(TB_EXIT_IDXMAX != TB_JMP_SLOTS - 1);
++#ifdef VPHONE_LITE_NARROW_TB
++    tb->jmp_bytes = 0;
++#endif
+     for (int n = 0; n < TB_JMP_SLOTS; n++) {
+         tb->jmp_reset_offset[n] = TB_JMP_OFFSET_INVALID;
++#ifndef VPHONE_LITE_NARROW_TB
+         tb->jmp_insn_offset[n] = TB_JMP_OFFSET_INVALID;
++#endif
+     }
+ 
+     tcg_reg_alloc_start(s);
+diff --git a/tcg/region.c b/tcg/region.c
+--- a/tcg/region.c
++++ b/tcg/region.c
+@@ -1125,6 +1125,9 @@
+ 
+ void tcg_region_prologue_set(TCGContext *s)
+ {
++#ifdef VPHONE_LITE_NARROW_TB
++    tcg_tb_link_init(region.start_aligned, region.total_size);
++#endif
+     /* Deduct the prologue from the first region.  */
+     assert(region.start_aligned == s->code_gen_buffer);
+     region.after_prologue = s->code_ptr;
+diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -954,7 +954,15 @@
+ 
+ void tb_set_jmp_target(TranslationBlock *tb, int n, uintptr_t addr)
+ {
++#ifdef VPHONE_LITE_NARROW_TB
++    uintptr_t offset;
++
++    assert(tb->jmp_reset_offset[n] != TB_JMP_OFFSET_INVALID);
++    assert(tb->jmp_bytes && tb->jmp_reset_offset[n] >= tb->jmp_bytes);
++    offset = tb->jmp_reset_offset[n] - tb->jmp_bytes;
++#else
+     uintptr_t offset = tb->jmp_insn_offset[n];
++#endif
+     uintptr_t jmp_rx = (uintptr_t)tb->tc.ptr + offset;
+     uintptr_t jmp_rw = jmp_rx - tcg_splitwx_diff;
+ 
+@@ -972,7 +980,7 @@
+ static inline void tb_add_jump(TranslationBlock *tb, int n,
+                                TranslationBlock *tb_next, uintptr_t host)
+ {
+-    uintptr_t old;
++    TBLink old;
+ 
+     qemu_thread_jit_write();
+     assert(n < ARRAY_SIZE(tb->jmp_list_next));
+@@ -990,8 +998,7 @@
+     }
+ #endif
+     /* Atomically claim the jump destination slot only if it was NULL */
+-    old = qatomic_cmpxchg(&tb->jmp_dest[n], (uintptr_t)NULL,
+-                          (uintptr_t)tb_next);
++    old = qatomic_cmpxchg(&tb->jmp_dest[n], 0, tb_link_encode(tb_next, 0));
+     if (old) {
+         goto out_unlock_next;
+     }
+@@ -1006,8 +1013,8 @@
+     tb_set_jmp_target(tb, n, (uintptr_t)tb_next->tc.ptr);
+ 
+     /* add in TB jmp list */
+-    tb->jmp_list_next[n] = tb_next->jmp_list_head;
+-    tb_next->jmp_list_head = (uintptr_t)tb | n;
++    tb->jmp_list_next[n] = TB_JMP_HEAD(tb_next);
++    TB_JMP_HEAD(tb_next) = tb_link_encode(tb, n);
+ 
+     qemu_spin_unlock(&tb_next->jmp_lock);
+ 
+diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
+--- a/accel/tcg/translate-all.c
++++ b/accel/tcg/translate-all.c
+@@ -694,10 +694,10 @@
+ 
+     /* init jump list */
+     qemu_spin_init(&tb->jmp_lock);
+-    tb->jmp_list_head = (uintptr_t)NULL;
++    TB_JMP_HEAD(tb) = 0;
+     for (int n = 0; n < TB_JMP_SLOTS; n++) {
+-        tb->jmp_list_next[n] = (uintptr_t)NULL;
+-        tb->jmp_dest[n] = (uintptr_t)NULL;
++        tb->jmp_list_next[n] = 0;
++        tb->jmp_dest[n] = 0;
+         tb->vphone_jmp_host[n] = 0;
+     }
+     tb->vphone_ret_tb = NULL;
+diff --git a/accel/tcg/tb-maint.c b/accel/tcg/tb-maint.c
+--- a/accel/tcg/tb-maint.c
++++ b/accel/tcg/tb-maint.c
+@@ -40,14 +40,13 @@
+ 
+ /* List iterators for lists of tagged pointers in TranslationBlock. */
+ #define TB_FOR_EACH_TAGGED(head, tb, n, field)                          \
+-    for (n = (head) & TB_JMP_TAG_MASK,                                  \
+-         tb = (TranslationBlock *)((head) & ~(uintptr_t)TB_JMP_TAG_MASK); \
+-         tb; tb = (TranslationBlock *)tb->field[n],                     \
+-             n = (uintptr_t)tb & TB_JMP_TAG_MASK,                       \
+-             tb = (TranslationBlock *)((uintptr_t)tb & ~(uintptr_t)TB_JMP_TAG_MASK))
++    for (TBLink link_ = (head);                                         \
++         ((n) = link_ & TB_JMP_TAG_MASK),                               \
++         ((tb) = tb_link_decode(link_)) != NULL;                        \
++         link_ = (tb)->field[n])
+ 
+ #define TB_FOR_EACH_JMP(head_tb, tb, n)                                 \
+-    TB_FOR_EACH_TAGGED((head_tb)->jmp_list_head, tb, n, jmp_list_next)
++    TB_FOR_EACH_TAGGED(TB_JMP_HEAD(head_tb), tb, n, jmp_list_next)
+ 
+ static bool tb_cmp(const void *ap, const void *bp)
+ {
+@@ -100,7 +99,7 @@
+ struct PageDesc {
+     QemuSpin lock;
+     /* list of TBs intersecting this ram page */
+-    uintptr_t first_tb;
++    TBLink first_tb;
+ };
+ 
+ void page_table_config_init(void)
+@@ -581,7 +580,7 @@
+ 
+         for (i = 0; i < V_L2_SIZE; ++i) {
+             page_lock(&pd[i]);
+-            pd[i].first_tb = (uintptr_t)NULL;
++            pd[i].first_tb = 0;
+             page_unlock(&pd[i]);
+         }
+     } else {
+@@ -614,7 +613,7 @@
+ 
+     tb->page_next[n] = p->first_tb;
+     page_already_protected = p->first_tb != 0;
+-    p->first_tb = (uintptr_t)tb | n;
++    p->first_tb = tb_link_encode(tb, n);
+ 
+     /*
+      * If some code is already present, then the pages are already
+@@ -643,7 +642,7 @@
+ static void tb_page_remove(PageDesc *pd, TranslationBlock *tb)
+ {
+     TranslationBlock *tb1;
+-    uintptr_t *pprev;
++    TBLink *pprev;
+     PageForEachNext n1;
+ 
+     assert_page_locked(pd);
+@@ -835,15 +834,15 @@
+ /* remove @orig from its @n_orig-th jump list */
+ static inline void tb_remove_from_jmp_list(TranslationBlock *orig, int n_orig)
+ {
+-    uintptr_t ptr, ptr_locked;
++    TBLink ptr, ptr_locked;
+     TranslationBlock *dest;
+     TranslationBlock *tb;
+-    uintptr_t *pprev;
++    TBLink *pprev;
+     int n;
+ 
+     /* mark the LSB of jmp_dest[] so that no further jumps can be inserted */
+     ptr = qatomic_or_fetch(&orig->jmp_dest[n_orig], 1);
+-    dest = (TranslationBlock *)(ptr & ~1);
++    dest = tb_link_decode(ptr);
+     if (dest == NULL) {
+         return;
+     }
+@@ -876,7 +875,7 @@
+          */
+         tb_reset_jump(orig, n_orig);
+     }
+-    pprev = &dest->jmp_list_head;
++    pprev = &TB_JMP_HEAD(dest);
+     TB_FOR_EACH_JMP(dest, tb, n) {
+         if (tb == orig && n == n_orig) {
+             *pprev = tb->jmp_list_next[n];
+@@ -908,10 +907,10 @@
+ 
+     TB_FOR_EACH_JMP(dest, tb, n) {
+         tb_reset_jump(tb, n);
+-        qatomic_and(&tb->jmp_dest[n], (uintptr_t)NULL | 1);
++        qatomic_and(&tb->jmp_dest[n], 1);
+         /* No need to clear the list entry; setting the dest ptr is enough */
+     }
+-    dest->jmp_list_head = (uintptr_t)NULL;
++    TB_JMP_HEAD(dest) = 0;
+ 
+     qemu_spin_unlock(&dest->jmp_lock);
+ }
+diff --git a/accel/tcg/tcg-stats.c b/accel/tcg/tcg-stats.c
+--- a/accel/tcg/tcg-stats.c
++++ b/accel/tcg/tcg-stats.c
+@@ -201,5 +201,6 @@
+ #ifdef VPHONE_LITE_COMPACT_TB
+     g_string_append_printf(buf, "TB record stride    %zu bytes\n",
+-                           ROUND_UP(sizeof(TranslationBlock), qemu_icache_linesize));
++                           ROUND_UP(sizeof(TranslationBlock),
++                                    tb_link_pool.alignment));
+     if (lite_a64_reported_limit >= 0) {
+         g_string_append_printf(buf, "Lite side limit     %d\n", lite_a64_reported_limit);

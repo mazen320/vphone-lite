@@ -144,6 +144,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("reference", type=Path)
     p.add_argument("candidate", type=Path)
+    p.add_argument("--narrow", action="store_true", help="Compare 256-byte and 192-byte developer builds")
     p.add_argument("--translations", action="store_true", help="Check candidate timing with four vCPUs")
     p.add_argument("--cache", choices=[256, 3072], default=256, type=int)
     args = p.parse_args()
@@ -152,7 +153,8 @@ def main():
     if args.translations:
         run(args.candidate.resolve(strict=True), 64, cpus=4, count=4096, timing=True)
     rows = []
-    for label, path, stride in [("reference", args.reference, 320), ("candidate", args.candidate, 256)]:
+    old, new = (256, 192) if args.narrow else (320, 256)
+    for label, path, stride in [("reference", args.reference, old), ("candidate", args.candidate, new)]:
         data = run(path.resolve(strict=True), args.cache)
         print(label, data)
         blocks_per_chunk = CHUNK // stride
@@ -162,6 +164,8 @@ def main():
         rows.append(data)
     if rows[0]["blocks"] != rows[1]["blocks"] or rows[0]["capacity"] != rows[1]["capacity"]:
         raise RuntimeError("Different workloads or code capacities")
+    if args.narrow and rows[0]["code"] != rows[1]["code"]:
+        raise RuntimeError("Unexpected change in translated code size")
     print(f'Committed bytes saved: {rows[0]["committed"] - rows[1]["committed"]:,}')
 
 
