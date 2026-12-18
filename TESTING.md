@@ -10,6 +10,7 @@ The [Orbit comparison](tests/games/Orbit/WINDOWS.md) checks the Preview 6 and up
 
 ## Latest developer comparisons
 
+- [Keeping registers live across memory accesses](tests/phone/KEEP-TEMPS.md) took 2.25% longer at the median across 36 launches. The first boot won every comparison, whichever setting it used.
 - [Releasing translation records on a cache clear](tests/phone/TRIM-RECORDS.md) reduced average resident memory by 298 MiB across two pairs of boots. Both settings recorded 23 long gaps.
 - [Smaller translation records in iOS](tests/phone/NARROW.md) reduced mean working set by 187 MiB across two pairs of boots. One launch opened the wrong app and one drag had 29 long gaps. This layout remains experimental.
 - [Reduce Transparency in iOS](tests/frames/APPEARANCE.md) left the long return pause intact. On one shorter path the number of pauses rose from one to seven out of eight.

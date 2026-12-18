@@ -8,6 +8,8 @@ The [block entry experiments](ENTRY.md) include an interrupt test and a user-mod
 
 ## Live registers across memory accesses
 
+[Four iOS boots](../phone/KEEP-TEMPS.md) showed no consistent speedup. Keep this option off for ordinary use.
+
 The [Windows x64 experiment](../../native/keep-temps.patch) lets the allocator keep live values in R10 and R11 across scalar guest memory operations. The fast address lookup uses RCX and RDX and the load writes its assigned result register. A miss calls a helper that can overwrite caller-saved registers. Each helper stub saves the live subset in two unused slots at the end of the reserved outgoing call area. The stub restores them after collecting any load result. It never restores over the destination of a load.
 
 This keeps the existing global state synchronization before potential faults. It targets spills and reloads when the translator runs short of registers. A cost is more machine code in the slow path. Paired operations, other helpers and other host architectures retain their previous handling. The switch is off by default.
