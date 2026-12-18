@@ -2,6 +2,8 @@
 
 **The same-page change helped in a synthetic loop that takes many forward branches.** On the largest test the shorter interrupt poll alone made the taken path slower in all four pairs. Both switches are off by default. These tests exercise the developer engine on ARM64 virt. They cannot measure an iOS launch.
 
+The [eight-boot iOS comparison](../phone/PAGE-PC.md) found a much smaller difference in launch time and no consistent improvement in scrolling. Both versions remain off by default.
+
 ## What the switches change
 
 [Page PC](../../native/page-pc.patch) lets an eligible block start with the right virtual page and the predecessor's offset. A same-page direct jump can then skip writing the program counter on its hot path. A block that needs an address, for example an ADR instruction or a call's return address, reconstructs it from the live virtual page and its own instruction offset. If a link is missing or has been invalidated, the code after the jump still computes the complete PC before returning to the dispatcher. Indirect branches and checked cross-page jumps always supply a full address.

@@ -32,6 +32,8 @@ In [120 measured launches across four boots](tests/phone/APPS.md), using the 96 
 
 The [three-boot launch study](tests/phone/PHASES.md) found that the interval from the first change to recognizable Settings content accounted for a median 76.8% of launch time. The direct memory lookup showed no consistent advantage. Profile work during that interval before promoting changes to generated code.
 
+In the [same-page jump tests](tests/phone/PAGE-PC.md), five of the six paired differences with packed exits were within about one screen sample. Record frame timestamps as the display changes before deciding whether to enable the optimization. Check that measurement overhead stays low, then compare a wider set of apps.
+
 1. Profile indirect jumps, function returns, memory translation and time spent executing translated code. Measure diagnostics in a separate run so profiling overhead cannot become a claimed speedup.
 2. Test a small per-CPU cache for indirect calls with several common targets. Keep the one-target fast path. Verify code identity, CPU state, invalidations, memory protection and fallback on a miss. Reject it if extra generated code or cache clears undo the gain.
 3. Measure repeated translation after cache clears. Compare total time lost to regeneration with the cost of keeping and invalidating older code. Prefer selective retention only when it lowers long pauses and stays within the 16 GB budget.
