@@ -24,7 +24,7 @@ def observations(run, doc, gaps=False):
         s = row["scroll"]
         p = s["presents"]
         intervals = p["interval_ms"]
-        if row["mode"] not in ("original", "large_l3", "small_l3", "per_core", "vcpu_l3"):
+        if row["mode"] not in ("original", "large_l3", "small_l3", "per_core", "vcpu_l3", "vcpu_one_smt"):
             raise ValueError("Unknown CPU placement")
         if doc["position"] not in ("top", "inset", "resume"):
             raise ValueError("Unknown start position")

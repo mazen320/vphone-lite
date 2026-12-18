@@ -91,7 +91,7 @@ class Comparison(unittest.TestCase):
     def test_placement_is_explicit_and_uniform_across_every_pair(self):
         baseline = compare.compare([(boot(), boot())])
         self.assertNotIn("cpu_placement", baseline["workload"])
-        for arm, mode in (("1", "large_l3"), ("4", "vcpu_l3")):
+        for arm, mode in (("1", "large_l3"), ("4", "vcpu_l3"), ("5", "vcpu_one_smt")):
             pair = (placed(arm, mode), placed(arm, mode))
             with self.subTest(arm=arm):
                 out = compare.compare([pair], placement=arm)

@@ -6,12 +6,12 @@ from pathlib import Path
 from statistics import mean, median
 
 from presents import boundary_stats
-from topology import MODES
+from topology import MODES, TAP_MODES
 
 APPS = {"com.apple.Preferences": "Settings", "com.apple.mobilecal": "Calendar",
         "com.apple.mobilenotes": "Notes"}
 ARMS = ("control", "candidate")
-PLACEMENTS = ("0", "1", "4")
+PLACEMENTS = TAP_MODES
 MOVE_HZ = 75
 
 
@@ -150,7 +150,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--placement", choices=PLACEMENTS, default="0",
                         help="Require a single CPU placement across boots. 0 original (default), "
-                             "1 large_l3, 4 vcpu_l3")
+                             "1 large_l3, 4 vcpu_l3, 5 vcpu_one_smt")
     parser.add_argument("--pair", nargs=2, action="append", required=True, type=Path,
                         metavar=("CONTROL", "CANDIDATE"))
     args = parser.parse_args()

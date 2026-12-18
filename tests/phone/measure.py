@@ -322,10 +322,10 @@ def translation_stats(q, arena_pid=None):
     page = re.search(r"^Lite page PC[ \t]+([012])\r?$", text, re.M)
     if page:
         stats["page_pc"] = int(page[1])
-        for field in ("page", "packed"):
-            blocks = re.search(rf"^Lite {field} blocks[ \t]+(\d+)\r?$", text, re.M)
-            if blocks:
-                stats[field + "_blocks"] = int(blocks[1])
+        for field in ("page blocks", "packed blocks", "direct blocks", "direct sites"):
+            count = re.search(rf"^Lite {field}[ \t]+(\d+)\r?$", text, re.M)
+            if count:
+                stats[field.replace(" ", "_")] = int(count[1])
     if arena_pid is not None:
         records = module("records", HERE.parent / "tcg" / "records.py")
         stats["arena"] = records.arena_totals(stats["capacity"], records.reservations(arena_pid))
@@ -372,7 +372,8 @@ def main():
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--settle", type=int, default=180)
     p.add_argument("--order", default="000",
-                   help="0 original, 1 large L3, 2 per core, 3 small L3, 4 large L3 for application CPUs only")
+                   help="0 original, 1 large L3, 2 per core, 3 small L3, 4 large L3 for application CPUs only, "
+                        "5 one logical processor per core for vCPUs on an existing 96 MiB launch mask")
     p.add_argument("--apps", type=int, choices=range(4), default=3)
     p.add_argument("--seconds", type=int, default=12)
     p.add_argument("--clocked", action="store_true",

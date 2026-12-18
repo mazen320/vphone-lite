@@ -35,18 +35,22 @@ class DisplayWake(unittest.TestCase):
 class CpuPlacement(unittest.TestCase):
     def setUp(self):
         self.group = dict(mib=96, mask=0xffff, cores=8, pairs=[3 << (i*2) for i in range(8)])
-        groups = [self.group, dict(mib=32, mask=0xffff0000, cores=8)]
+        groups = self.groups = [self.group, dict(mib=32, mask=0xffff0000, cores=8,
+                                                pairs=[3 << (i*2+16) for i in range(8)])]
+        self.allowed = self.system = 0xffffffff
         self.cpu = {n: 0xffffffff for n in range(1, 10)}
         self.q = Mock()
         self.q.cmd.side_effect = [{"return": {"cpus": 8, "maxcpus": 9}},
                                   {"return": [{"cpu-index": i, "thread-id": i+1} for i in range(9)]}]
         api = self.api = Mock()
+        api.GetActiveProcessorGroupCount.return_value = 1
         api.OpenProcess.return_value = 42
         api.OpenThread.side_effect = lambda access, inherit, tid: tid
         api.GetProcessIdOfThread.return_value = 7
 
         def process_mask(handle, saved, system):
-            saved._obj.value = system._obj.value = 0xffffffff
+            saved._obj.value = self.allowed
+            system._obj.value = self.system
             return True
 
         def assign(tid, mask):
@@ -91,6 +95,58 @@ class CpuPlacement(unittest.TestCase):
         with placement.trial_placement(7, "1", self.q):
             self.assertEqual(self.api.SetProcessAffinityMask.call_args.args[1].value, 0xffff)
         self.assertEqual(self.api.SetProcessAffinityMask.call_args.args[1].value, 0xffffffff)
+        self.api.OpenThread.assert_not_called()
+
+    def pinned(self):
+        self.allowed = self.group["mask"]
+        self.cpu = {n: self.allowed for n in range(1, 10)}
+        return self.cpu.copy()
+
+    def test_one_smt_changes_only_application_threads_and_restores_on_exit(self):
+        initial = self.pinned()
+        with placement.trial_placement(7, "5", self.q):
+            self.assertEqual([self.cpu[n] for n in range(1, 10)], [0x5555]*8 + [0xffff])
+        self.assertEqual(self.cpu, initial)
+        self.assertEqual(self.api.CloseHandle.call_count, 9)
+        self.api.SetProcessAffinityMask.assert_not_called()
+
+    def test_one_smt_uses_reported_pairs_and_restores_after_interruption(self):
+        initial = self.pinned()
+        self.group["pairs"] = [0x101 << i for i in range(8)]
+        with self.assertRaises(KeyboardInterrupt):
+            with placement.trial_placement(7, "5", self.q):
+                self.assertEqual([self.cpu[i] for i in range(1, 9)], [0xff]*8)
+                raise KeyboardInterrupt
+        self.assertEqual(self.cpu, initial)
+        self.api.SetProcessAffinityMask.assert_not_called()
+
+    def test_one_smt_restores_unexpected_mask_after_partial_setup(self):
+        self.pinned()
+        self.cpu[3] = 0xf
+        initial = self.cpu.copy()
+        with self.assertRaisesRegex(RuntimeError, "Existing thread"):
+            with placement.trial_placement(7, "5", self.q):
+                self.fail()
+        self.assertEqual(self.cpu, initial)
+        self.assertEqual(self.api.CloseHandle.call_count, 4)
+        self.api.SetProcessAffinityMask.assert_not_called()
+
+    def test_one_smt_requires_matching_process_and_complete_topology(self):
+        for self.allowed, self.system, count in [(0xffffffff, 0xffffffff, 1),
+                                                 (0xff, 0xffffffff, 1),
+                                                 (0xffff, 0xffff, 1),
+                                                 (0xffff, 0xffffffff, 2)]:
+            self.api.GetActiveProcessorGroupCount.return_value = count
+            with self.assertRaises(RuntimeError):
+                with placement.trial_placement(7, "5", self.q):
+                    self.fail()
+        self.api.GetActiveProcessorGroupCount.return_value = 1
+        for change in (dict(mib=32), dict(cores=7), dict(pairs=[3]*8), dict(mask=0xffff0000)):
+            self.groups[0] = dict(self.group, **change)
+            with self.assertRaises((RuntimeError, ValueError)):
+                with placement.trial_placement(7, "5", self.q):
+                    self.fail()
+        self.api.SetProcessAffinityMask.assert_not_called()
         self.api.OpenThread.assert_not_called()
 
 
@@ -313,6 +369,11 @@ class Helpers(unittest.TestCase):
                               "Lite packed blocks 12\r\n"}
         stats = translation_stats(q)
         self.assertEqual((stats["page_pc"], stats["page_blocks"], stats["packed_blocks"]), (2, 16, 12))
+
+        self.assertNotIn("direct_blocks", stats)
+        q.cmd.return_value["return"] += "Lite direct blocks 5\r\nLite direct sites 13\r\n"
+        stats = translation_stats(q)
+        self.assertEqual((stats["direct_blocks"], stats["direct_sites"]), (5, 13))
 
     def test_arena_identification(self):
         records = module("records", HERE.parent / "tcg" / "records.py")

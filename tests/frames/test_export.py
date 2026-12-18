@@ -16,6 +16,13 @@ def session():
 
 
 class Export(unittest.TestCase):
+    def test_restricted_vcpu_mask_label(self):
+        doc = session()
+        doc["order"] = "5"
+        doc["rows"][0]["mode"] = "vcpu_one_smt"
+        row, = export.observations("smttop", doc)
+        self.assertEqual(row[export.FIELDS.index("scheduling")], "vcpu_one_smt")
+
     def test_warmup_excluded_and_round_kept(self):
         doc = session()
         self.assertEqual(list(export.observations("top", doc, True)),

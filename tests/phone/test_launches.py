@@ -54,9 +54,12 @@ class LaunchesTest(unittest.TestCase):
             if row["run"].startswith("second"):
                 row["run"] = row["run"].replace("second", "first")
                 row["round"] = str(int(row["round"]) + 2)
-                row["scheduling"] = "large_l3"
-        _, ratios = l.compare(l.arms(rows), [("first", "first")], ("original", "large_l3"))
-        self.assertEqual(len(ratios), 3)
+        for mode in ("large_l3", "vcpu_one_smt"):
+            for row in rows:
+                if int(row["round"]) > 2:
+                    row["scheduling"] = mode
+            _, ratios = l.compare(l.arms(rows), [("first", "first")], ("original", mode))
+            self.assertEqual(len(ratios), 3)
 
 
 if __name__ == "__main__":

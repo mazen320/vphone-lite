@@ -4,8 +4,10 @@ import csv
 from decimal import Decimal, InvalidOperation
 from statistics import median
 
+import topology
+
 APPS = ("settings", "calendar", "notes")
-MODES = ("original", "large_l3", "vcpu_l3")
+MODES = tuple(topology.MODES[arm] for arm in topology.TAP_MODES)
 
 
 def arms(rows):

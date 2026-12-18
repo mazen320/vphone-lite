@@ -11,7 +11,7 @@ import sys
 import time
 
 import presents
-from topology import MODES
+from topology import MODES, TAP_MODES
 
 
 def cpu_threads(q):
@@ -183,7 +183,7 @@ def observations(run, doc, *, translations=False):
     fields = export_fields(translations)
     action = "scroll" if app == "settings" else "button"
     order = doc["order"]
-    if not order or set(order) - {"0", "1", "4"} or len(doc["rows"]) != len(order):
+    if not order or set(order).difference(TAP_MODES) or len(doc["rows"]) != len(order):
         raise ValueError("Expected a completed tap test")
     if "phases" not in doc["warmup"]:
         raise ValueError("Use tap.py --phases")

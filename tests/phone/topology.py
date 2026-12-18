@@ -3,7 +3,9 @@ import ctypes as c
 import struct
 from contextlib import contextmanager, ExitStack
 
-MODES = {"0": "original", "1": "large_l3", "2": "per_core", "3": "small_l3", "4": "vcpu_l3"}
+MODES = {"0": "original", "1": "large_l3", "2": "per_core", "3": "small_l3", "4": "vcpu_l3",
+         "5": "vcpu_one_smt"}
+TAP_MODES = ("0", "1", "4", "5")
 
 
 def parse(records):
@@ -51,17 +53,33 @@ def candidate(rows, allowed, small=False):
     raise RuntimeError("No eligible larger L3 cluster in this process's allowed CPU set")
 
 
-def placements(group, cpus):
-    """Match each guest CPU to one whole physical core in this test group."""
+def core_pairs(group):
+    """Require complete, disjoint two-thread cores for the tested eight-core group."""
     masks = group["pairs"]
-    ids = {cpu["cpu-index"]: cpu["thread-id"] for cpu in cpus}
     union = 0
     for mask in masks:
         if mask <= 0 or mask & union or bin(mask).count("1") != 2:
             raise ValueError("Expected disjoint SMT pairs")
         union |= mask
-    if (union != group["mask"] or len(masks) != 8 or len(cpus) != 8
-            or sorted(ids) != list(range(8)) or len(set(ids.values())) != 8):
+    if union != group["mask"] or len(masks) != 8 or group["cores"] != 8:
+        raise ValueError("Expected eight complete SMT pairs")
+    return masks
+
+
+def one_smt_mask(groups, allowed, system):
+    """Common vCPU mask for a phone already running on the 96 MiB group."""
+    if ([row["mib"] for row in groups] != [96, 32] or groups[0]["mask"] != allowed
+            or allowed & groups[1]["mask"] or allowed | groups[1]["mask"] != system):
+        raise RuntimeError("Mode 5 requires the 96 MiB launch mask on a 96/32 MiB host")
+    core_pairs(groups[1])
+    return sum(pair & -pair for pair in core_pairs(groups[0]))
+
+
+def placements(group, cpus):
+    """Match each guest CPU to one whole physical core in this test group."""
+    masks = core_pairs(group)
+    ids = {cpu["cpu-index"]: cpu["thread-id"] for cpu in cpus}
+    if len(cpus) != 8 or sorted(ids) != list(range(8)) or len(set(ids.values())) != 8:
         raise ValueError("Expected eight active guest CPUs and eight physical cores")
     return [(ids[i], m) for i, m in enumerate(masks)]
 
@@ -72,6 +90,8 @@ def application_cpus(q):
     smp = q.cmd("qom-get", path="/machine", property="smp")["return"]
     all_cpus = q.cmd("query-cpus-fast")["return"]
     if (smp["cpus"] != 8 or smp["maxcpus"] != 9
+            or any(type(v["thread-id"]) is not int or not 0 < v["thread-id"] < 2**32
+                   or type(v["cpu-index"]) is not int for v in all_cpus)
             or sorted(v["cpu-index"] for v in all_cpus) != list(range(9))
             or len({v["thread-id"] for v in all_cpus}) != 9):
         raise ValueError("Expected the vphone 8 + 1 CPU configuration")
@@ -79,7 +99,7 @@ def application_cpus(q):
 
 
 @contextmanager
-def pin_vcpus(pid, group, q, original=None):
+def pin_vcpus(pid, group, q, *, shared=None, expected=None):
     api = c.WinDLL("kernel32", use_last_error=True)
     api.OpenThread.restype = c.c_void_p
     api.OpenThread.argtypes = [c.c_ulong, c.c_int, c.c_ulong]
@@ -104,11 +124,11 @@ def pin_vcpus(pid, group, q, original=None):
             cleanup.callback(api.CloseHandle, h)
             if api.GetProcessIdOfThread(h) != pid:
                 raise RuntimeError("Unexpected vCPU thread owner")
-            # When the launcher mask stays intact, only the eight application
-            # CPU threads share the larger group. The SEP and workers stay free.
-            previous = assign(h, mask if original is None else group["mask"])
+            # Keep SEP and workers on their original masks. Register restoration
+            # before checking for a pre-existing thread restriction.
+            previous = assign(h, mask if shared is None else shared)
             cleanup.callback(assign, h, previous)
-            if previous != (group["mask"] if original is None else original):
+            if previous != (group["mask"] if expected is None else expected):
                 raise RuntimeError("Existing thread placement detected")
         yield
 
@@ -122,7 +142,7 @@ def trial_placement(pid, arm, q):
         return
     api = c.windll.kernel32
     api.OpenProcess.restype = c.c_void_p
-    access = 0x1000 if arm == "4" else 0x0200 | 0x1000
+    access = 0x1000 if arm in ("4", "5") else 0x0200 | 0x1000
     handle = c.c_void_p(api.OpenProcess(access, False, pid))
     if not handle:
         raise c.WinError()
@@ -131,9 +151,16 @@ def trial_placement(pid, arm, q):
         if not api.GetProcessAffinityMask(handle, c.byref(saved), c.byref(system)):
             raise c.WinError()
         groups = topology()
+        if arm == "5":
+            if api.GetActiveProcessorGroupCount() != 1:
+                raise RuntimeError("Mode 5 requires a single Windows processor group")
+            shared = one_smt_mask(groups, saved.value, system.value)
+            with pin_vcpus(pid, groups[0], q, shared=shared):
+                yield
+            return
         mask = candidate(groups, saved.value, arm == "3")
         if arm == "4":
-            with pin_vcpus(pid, groups[0], q, original=saved.value):
+            with pin_vcpus(pid, groups[0], q, shared=mask, expected=saved.value):
                 yield
             return
         if not api.SetProcessAffinityMask(handle, c.c_size_t(mask)):

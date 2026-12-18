@@ -64,6 +64,13 @@ class Phases(unittest.TestCase):
         self.assertEqual(rows[1][4:], [1] + [None] * len(phases.FIELDS))
         self.assertEqual(rows[2][4:], [None] * (1 + len(phases.FIELDS)))
 
+    def test_one_smt_alternates_with_original(self):
+        row = dict(mode="original", change_s=1, content_s=2, scroll_confirmed_s=3,
+                   phases={"change": phases.interval(self.a, self.b)})
+        doc = dict(warmup=row, rows=[row, dict(row, mode="vcpu_one_smt")], order="05")
+        self.assertEqual([r[2] for r in phases.observations("run", doc)],
+                         ["original"] * 3 + ["vcpu_one_smt"] * 3)
+
     def test_export_rejects_bad_order_labels_and_measurements(self):
         row = dict(mode="original", change_s=1, content_s=2, scroll_confirmed_s=3,
                    phases={"change": phases.interval(self.a, self.b)})

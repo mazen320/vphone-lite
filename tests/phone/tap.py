@@ -10,7 +10,7 @@ import tempfile
 import time
 
 import measure
-from topology import MODES, trial_placement
+from topology import MODES, TAP_MODES, trial_placement
 
 APPS = dict(zip(("settings", "calendar", "notes"), ({"bundle_id": b} for b in measure.BUNDLES)))
 SETTINGS = APPS["settings"]
@@ -332,7 +332,8 @@ def main():
     p.add_argument("--icon", nargs=2, type=float, required=True, metavar=("X", "Y"),
                    help="Normalized app icon center on the first Home Screen")
     p.add_argument("--order", default="00000",
-                   help="0 original, 1 large L3, 4 large L3 for application CPUs only")
+                   help="0 original, 1 large L3, 4 large L3 for application CPUs only, "
+                        "5 one logical processor per core for vCPUs on an existing 96 MiB launch mask")
     p.add_argument("--settle", type=int, default=130)
     p.add_argument("--phases", action="store_true",
                    help="Measure Windows CPU time and Vulkan calls. Requires the test layer.")
@@ -356,7 +357,7 @@ def main():
     if ((args.app == "settings") != (args.button is None)
             or (args.button and not all(0 < x < 1 for x in args.button))):
         p.error("Use --button X Y for Calendar and Notes only")
-    if (not args.order or set(args.order) - {"0", "1", "4"} or args.settle < 0 or args.out.exists()
+    if (not args.order or set(args.order).difference(TAP_MODES) or args.settle < 0 or args.out.exists()
             or args.out.suffix.lower() != ".json" or not all(0 < x < 1 for x in args.icon)):
         p.error("Check icon fractions, order, settle and a new output JSON path")
     state = measure.session(args.vm)
