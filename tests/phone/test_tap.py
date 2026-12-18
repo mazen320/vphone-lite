@@ -15,6 +15,28 @@ def frame(top=30):
 
 
 class TapTest(unittest.TestCase):
+    def test_settings_can_settle_without_a_second_launch_or_touch(self):
+        from unittest.mock import Mock, call
+        rpc = Mock(return_value={"frontmost_verified": True})
+        q = Mock()
+        samples = iter([frame(30), frame(65), frame(65)])
+        with patch.object(tap.time, "sleep") as sleep, patch.object(tap.measure, "position_list") as position:
+            content, target = tap.calibrate(rpc, q, lambda: next(samples))
+        rpc.assert_called_once_with("apps.launch", tap.SETTINGS)
+        position.assert_called_once_with(q, "top")
+        self.assertEqual(sleep.call_args_list, [call(7), call(1), call(1)])
+        self.assertEqual(content.score(frame(65)), 1)
+        self.assertIs(target.content, content)
+
+    def test_unstable_settings_never_becomes_a_reference(self):
+        from unittest.mock import Mock
+        rpc = Mock(return_value={"frontmost_verified": True})
+        samples = iter([frame(y) for y in (30, 65, 30, 65, 30)])
+        with patch.object(tap.time, "sleep"), patch.object(tap.measure, "position_list"):
+            with self.assertRaisesRegex(RuntimeError, "Settings changed"):
+                tap.calibrate(rpc, Mock(), lambda: next(samples))
+        self.assertFalse(any(samples))
+
     def test_distinct_content(self):
         a = frame(50)
         ref = tap.Pattern(a)

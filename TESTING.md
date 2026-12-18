@@ -10,7 +10,9 @@ The [Orbit comparison](tests/games/Orbit/WINDOWS.md) checks the Preview 6 and up
 
 ## Latest developer comparisons
 
+- [Releasing translation records on a cache clear](tests/phone/TRIM-RECORDS.md) reduced average resident memory by 298 MiB across two pairs of boots. Both settings recorded 23 long gaps.
 - [Smaller translation records in iOS](tests/phone/NARROW.md) reduced mean working set by 187 MiB across two pairs of boots. One launch opened the wrong app and one drag had 29 long gaps. This layout remains experimental.
+- [Interrupt delivery during a pause](tests/frames/IRQ.md) traces the virtual timer and graphics interrupts through four long pauses.
 - [Graphics register writes](tests/frames/STORES.md) measures how much of each pause occurred before QEMU received a write, and how long it waited on the global lock.
 - [Display queue wakeups](tests/frames/FIFO.md) separates the time before the wake request from the time the reader takes to deliver a command. It also varies the return speed.
 - [Same-page jumps on iOS](tests/phone/PAGE-PC.md) compares two ARM64 translation changes across eight boots, 120 launches and 32 scrolling trials.

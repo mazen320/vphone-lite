@@ -240,11 +240,18 @@ def calibrate(rpc, q, sample):
     time.sleep(7)
     measure.position_list(q, "top")
     first = sample()
-    content = Pattern(first)
-    time.sleep(1)
-    if content.score(sample()) < 0.95:
-        raise RuntimeError("Settings changed during calibration")
-    return content, ScrolledList(content)
+    for attempt in range(4):
+        content = Pattern(first)
+        time.sleep(1)
+        check = sample()
+        if content.score(check) >= 0.95:
+            return content, ScrolledList(content)
+        # The first list can change as indexing completes. Only observe
+        # during calibration. Never repeat a launch, touch or timed trial.
+        if attempt == 0:
+            print("Waiting for Settings to settle before calibration.", flush=True)
+        first = check
+    raise RuntimeError("Settings changed during calibration")
 
 
 def reset(rpc, sample, app="settings"):
