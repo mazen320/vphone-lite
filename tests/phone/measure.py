@@ -214,7 +214,7 @@ def scroll(bench, report, q, pid, log, duration, clocked=False, frames=False, le
                 raise RuntimeError("Frame clock changed during drag")
             data["hid"] = q.report(begin, finish, frequency)
         if trace_stages:
-            data["pipeline"] = stages.summarize(stages.snapshot(pid), first_stage, begin, finish,
+            data["pipeline"] = stages.summarize(stages.snapshot(pid, first_stage), first_stage, begin, finish,
                                                 trace, initial, leg_ms)
             # A new guest frame can be encoded every time. Zero redraws is valid.
             if not all(n for key, n in data["pipeline"]["counts"].items() if key != "redraw"):

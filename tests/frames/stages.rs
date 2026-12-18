@@ -2,6 +2,9 @@
 //! One QPC reading and a nonblocking slot reservation per marker. No frame content.
 //! Version 2 adds FIFO stages 10–12 to the original display and swapchain stages.
 //! Version 3 adds first encodes (13) and redraws (14) of a current guest frame.
+//! Version 4 tags FIFO events with the device slot. IDs 15-22 mark wake request,
+//! notification, empty wait, wait return, execution read and dispatch return,
+//! other command reads and display dispatch return.
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -97,6 +100,7 @@ pub(crate) fn install() {
         Ok("1") => 1,
         Ok("2") => 2,
         Ok("3") => 3,
+        Ok("4") => 4,
         _ => return,
     };
     if RING.get_or_init(|| create(version)).is_some() {
@@ -104,14 +108,15 @@ pub(crate) fn install() {
     }
 }
 
-fn record(stage: u8) {
+fn record(stage: u8, slot: u32) {
     let Some(Some((_, ring))) = RING.get() else {
         return;
     };
     let last = match ring.version {
         1 => 9,
         2 => 12,
-        _ => 14,
+        3 => 14,
+        _ => 22,
     };
     if stage > last {
         return;
@@ -126,13 +131,20 @@ fn record(stage: u8) {
     };
     let index = ring.count.fetch_add(1, Ordering::Relaxed);
     let offset = usize::try_from(index).unwrap_or(0) & (N - 1);
+    let marker = if ring.version == 4 {
+        // Preserve invalid slot IDs as invalid, never alias them onto slot zero.
+        (u64::from(slot.min(255)) << 8) | u64::from(stage)
+    } else {
+        u64::from(stage)
+    };
     let Some(slot) = ring.events.get(offset) else {
         return;
     };
     // If a writer was suspended for a full lap, never pair its old tick with
     // another writer's newer stamp. Drop the conflicting record without waiting.
     // A busy stamp has stage zero and fails the reader's validation.
-    let reservation = index.wrapping_add(1) << 8;
+    let tag_bits = if ring.version == 4 { 16 } else { 8 };
+    let reservation = index.wrapping_add(1) << tag_bits;
     let old = slot.stamp.load(Ordering::Relaxed);
     if old >= reservation || (old != 0 && old & 255 == 0) {
         return;
@@ -146,5 +158,5 @@ fn record(stage: u8) {
     }
     slot.tick.store(time, Ordering::Relaxed);
     // The reader rejects partially published and overwritten slots.
-    slot.stamp.store(reservation | u64::from(stage), Ordering::Release);
+    slot.stamp.store(reservation | marker, Ordering::Release);
 }

@@ -15,9 +15,52 @@ SCHEMAS = {1: NAMES, 2: NAMES + ("command", "dependencies", "enqueued")}
 # The host counts a first encode once per new-frame flag. An existing frame
 # can be encoded again. Neither marker implies a pixel change or scanout.
 SCHEMAS[3] = SCHEMAS[2] + ("first_encode", "redraw")
+SCHEMAS[4] = SCHEMAS[3] + ("kick", "notify", "empty", "resume", "execute",
+                          "executed", "other", "dispatched")
+FIFO_STAGES = frozenset((10, 11, 12, *range(15, 23)))
 
 
-def snapshot(pid):
+def frozen_read(view, initial, read=c.string_at):
+    """Freeze an end cursor and verify only the measured slots as producers continue."""
+    for _ in range(8):
+        head = read(view, HEADER.size)
+        if head == read(view, HEADER.size):
+            break
+    else:
+        raise RuntimeError("Unstable stage cursor")
+    freq, version, capacity, end = HEADER.unpack(head)
+    if freq <= 0 or version not in SCHEMAS or capacity != CAPACITY or end < 0:
+        raise ValueError("Unexpected stage counter format")
+    if initial is None:
+        # Before a gesture only the cursor is needed. No event data is consumed.
+        return head
+    if initial < 0 or not initial <= end < initial + CAPACITY:
+        raise ValueError("Incomplete or overwritten stage trace")
+    buf = bytearray(SIZE)
+    buf[:HEADER.size] = head
+    start = initial
+    while start < end:
+        slot = start % CAPACITY
+        count = min(end - start, CAPACITY - slot)
+        offset = HEADER.size + slot * RECORD.size
+        length = count * RECORD.size
+        # Readers must see stable bytes even when a producer reserves a slot
+        # before publishing its stamp. summarize validates every stamp separately.
+        for _ in range(8):
+            part = read(view + offset, length)
+            if part == read(view + offset, length):
+                break
+        else:
+            raise RuntimeError("Unstable stage records")
+        buf[offset:offset+length] = part
+        start += count
+    after = HEADER.unpack(read(view, HEADER.size))
+    if after[:3] != (freq, version, capacity) or not end <= after[3] < initial + CAPACITY:
+        raise ValueError("Overwritten stage window")
+    return buf
+
+
+def snapshot(pid, initial=None):
     """Open an existing read-only view. A missing probe must never create a ring."""
     kernel = c.WinDLL("kernel32", use_last_error=True)
     kernel.OpenFileMappingW.argtypes = [c.c_ulong, c.c_int, c.c_wchar_p]
@@ -35,12 +78,7 @@ def snapshot(pid):
         if not view:
             raise c.WinError(c.get_last_error())
         try:
-            for _ in range(8):
-                data = c.string_at(view, SIZE)
-                # A writer can publish a reserved record without changing the header.
-                if data == c.string_at(view, SIZE) and data[:HEADER.size] == c.string_at(view, HEADER.size):
-                    return data
-            raise RuntimeError("Could not read consistent stage counters")
+            return frozen_read(view, initial)
         finally:
             kernel.UnmapViewOfFile(view)
     finally:
@@ -48,7 +86,7 @@ def snapshot(pid):
 
 
 def header(buf):
-    if len(buf) != SIZE:
+    if len(buf) not in (HEADER.size, SIZE):
         raise ValueError("Unexpected stage ring size")
     freq, version, capacity, count = HEADER.unpack_from(buf)
     if version not in SCHEMAS or capacity != CAPACITY or freq <= 0 or count < 0:
@@ -58,6 +96,8 @@ def header(buf):
 
 def summarize(data, initial, begin, end, present_data, present_initial, leg_ms):
     """Count stage events in [queue start, next start). Events can belong to other frames."""
+    if len(data) != SIZE:
+        raise ValueError("Missing captured stage records")
     freq, count = header(data)
     version = HEADER.unpack_from(data)[1]
     names = SCHEMAS[version]
@@ -68,13 +108,21 @@ def summarize(data, initial, begin, end, present_data, present_initial, leg_ms):
         raise ValueError("Expected matching clocks and a positive drag period")
 
     events = {name: [] for name in names}
+    fifo = []
+    shift = 16 if version == 4 else 8
     for i in range(initial, count):
         tick, stamp = RECORD.unpack_from(data, HEADER.size + (i % CAPACITY) * RECORD.size)
         stage = stamp & 255
-        if stamp >> 8 != i + 1 or not 1 <= stage <= len(names):
+        if stamp >> shift != i + 1 or not 1 <= stage <= len(names):
             raise ValueError("Uncommitted or invalid stage record")
+        if version == 4:
+            slot = (stamp >> 8) & 255
+            if not tick or slot >= 64 or (slot and stage not in FIFO_STAGES):
+                raise ValueError("Invalid stage timestamp or FIFO slot")
         if begin <= tick < end:
             events[names[stage - 1]].append(tick)
+            if version == 4 and stage in FIFO_STAGES:
+                fifo.append((tick, stage, slot))
     for times in events.values():
         times.sort()  # Writers can reserve slots in a different order from their QPC reads.
 
@@ -92,6 +140,11 @@ def summarize(data, initial, begin, end, present_data, present_initial, leg_ms):
                       for name, ts in events.items()}
             gaps.append(dict(start_us=us(start - begin), duration_us=us(stop - start),
                              at_turn=leg(start) != leg(stop), counts=counts))
-    return dict(version=version, counts={name: len(ts) for name, ts in events.items()},
-                stages_us={name: [us(t - begin) for t in ts] for name, ts in events.items()},
-                queue_us=[us(t - begin) for t in queue], gaps=gaps)
+    report = dict(version=version, counts={name: len(ts) for name, ts in events.items()},
+                  stages_us={name: [us(t - begin) for t in ts] for name, ts in events.items()},
+                  queue_us=[us(t - begin) for t in queue], gaps=gaps)
+    if version == 4:
+        # Stable sort on unrounded ticks preserves reservation order on ties.
+        fifo.sort(key=lambda event: event[0])
+        report["fifo_us"] = [[us(t - begin), stage, slot] for t, stage, slot in fifo]
+    return report

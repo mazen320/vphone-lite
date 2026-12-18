@@ -39,6 +39,48 @@ class Boundary(unittest.TestCase):
         self.assertEqual(q.events, short.events)
         self.assertEqual(len(list(b.order(4, b.DELAYS))), 24)
 
+    def test_same_path_at_different_return_speeds(self):
+        traces = []
+        for slot, rate in zip(b.SPEEDS, (2, 1, .5)):
+            q = Clock()
+            row = q.run(slot, leg=.48, speed=True)
+            self.assertEqual(row["sent"], slot + 33)
+            self.assertEqual(row["skipped"], 0)
+            self.assertEqual(row["peak_us"], row["target_us"])
+            self.assertEqual(row["peak_y"], .75)
+            self.assertEqual(row["return_screens_per_s"], rate)
+            ys = [y for x, y, _ in q.events[1:-1]]
+            self.assertAlmostEqual(min(ys), .27)
+            self.assertAlmostEqual(ys[36], .27)
+            self.assertAlmostEqual(ys[slot], .75)
+            self.assertAlmostEqual(ys[slot-1], .75 - rate / 75)
+            self.assertAlmostEqual(ys[slot+1], .75 - 1 / 75)
+            traces.append(ys[:37] + ys[slot:])
+        for trace in traces[1:]:
+            for a, c in zip(traces[0], trace, strict=True):
+                self.assertAlmostEqual(a, c)
+
+    def test_fifo_capture_uses_custom_turn_times(self):
+        stamps = [700000, 746000, 820000, 880000]
+        report = dict(version=4, queue_us=stamps, stages_us=dict(first_encode=stamps),
+                      fifo_us=[[819000, 10, 4]], gaps=[dict(at_turn=False)])
+        with (patch.object(b.presents, "header", return_value=(1000000, 1)),
+              patch.object(b.presents, "snapshot", return_value=None),
+              patch.object(b.presents, "ticks", side_effect=[1000, 2000000]*2),
+              patch.object(b.stages, "header", return_value=(1000000, 1)),
+              patch.object(b.stages, "snapshot", return_value=None),
+              patch.object(b.stages, "summarize", return_value=report),
+              patch.object(b, "motion", return_value={"peak_us": 840000, "sent": 2})):
+            data = {}
+            result = b.timing(None, 1, 51, .34, True, .16, capture=data)
+            self.assertEqual(result["queue_nominal_gap_us"], 60000)
+            self.assertEqual(result["queue_worst_us"], 74000)
+            self.assertNotIn("gaps", data)
+            self.assertEqual(data["fifo_us"], report["fifo_us"])
+            report["version"] = 3
+            with self.assertRaisesRegex(ValueError, "version 4"):
+                b.timing(None, 1, 51, .34, True, .16, capture={})
+
     def test_controlled_distance(self):
         for slot in b.DISTANCES:
             q = Clock()
@@ -149,7 +191,7 @@ class Boundary(unittest.TestCase):
             moves.samples = [1, 2]
             moves.report.return_value = dict(threads=3, inside=dict(pairs=0), outside=dict(pairs=0))
             result = b.timing(None, 1, 69, .5, False, probe=object())
-            motion.assert_called_once_with(moves, 69, leg=.5, delay=0)
+            motion.assert_called_once_with(moves, 69, leg=.5, delay=0, speed=False)
             self.assertEqual(result["reference_us"], 1000000)
             self.assertEqual(result["reference_pairs"], 0)
             moves.frequency = 100

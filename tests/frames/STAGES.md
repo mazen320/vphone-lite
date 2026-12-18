@@ -30,6 +30,26 @@ The export divides each drag into scheduled seconds. It counts signals, first en
 
 A new signal can reuse the same pixels. Several signals can coalesce before an encode. The host can also queue frames that never reach the screen. Treat each track as a separate measurement. Neither a high count nor a high refresh setting establishes 120 visually distinct frames per second.
 
+## Time the command reader on short swipes
+
+Build the stage probe below, then start a fresh dedicated test process with `$env:VPHONE_LITE_STAGES = '4'` and the separate Vulkan layer. Use the [phone test procedure](../phone/README.md) and keep the raw traces private. Substitute your own paths. Run these two sweeps separately after setup, using the same CPU placement throughout.
+
+```powershell
+python -B tests/frames/boundary.py --checkout $source --vm $phone --delay --repeats 6 --fifo .build/delay.jsonl --out .build/delay.csv
+python -B tests/frames/boundary.py --checkout $source --vm $phone --speed --repeats 6 --fifo .build/speed.jsonl --out .build/speed.csv
+python -B tests/frames/fifo.py .build/delay.jsonl
+python -B tests/frames/fifo.py .build/speed.jsonl
+```
+
+The [delayed swipe](BOUNDARY.md) tests two distances with a matched return time. The speed test keeps the outward swipe at 48% of screen height over 480 ms. The return covers the same distance at 2, 1 or 0.5 screen heights per second. Each trial continues another 440 ms at one screen height per second. Both use 75 moves per second. Only the first return is measured. The output keeps the largest complete presentation interval that **starts** between 200 ms before and 160 ms after the scheduled return. The largest first-encode interval is selected independently.
+
+Version 4 records FIFO slot numbers and timestamps in memory. It distinguishes a wake request at the graphics device, notification under the reader lock, time entering and returning from an empty-ring wait, display command reads, indirect execution command reads (55 and 67), other commands and dispatch returns. A guest can write shared bytes before signalling. Dispatch can return before GPU completion. The FIFO slot can differ from the command's stamp index.
+
+- The exporter gives offsets in microseconds from the previous presentation call, except `start_us`, which is relative to gesture start. The `to_*` fields and `dependencies_us` are successive durations. The reader may already be waiting when the interval begins, giving a negative `waiting_from_us`.
+- A wake breakdown requires consecutive empty, request, notify, resume and first display read events on the same channel. Ambiguous or clipped sequences give blank durations. A buffered command can arrive without a wake. `quiet_us` is the longest part of the interval without any observed FIFO event on any channel. It cannot establish that the GPU was idle.
+- Block counters cover the entire gesture plus about 650 ms after release. `io_total_us` sums guest-facing block device read, write and flush times, including overlapping requests. Blank means unavailable. These counters do not cover host paging or all Windows disk activity.
+- Use short trials. The 65,536 slots can fill in less than 12 seconds. Before a swipe the reader samples the write cursor. After release it freezes a new cursor, verifies the measured ranges twice, then checks every sequence stamp. Newer events outside those ranges can arrive while the reader copies. An interrupted producer can publish after capture, so interpret missing boundary pairs cautiously. An overwritten or inconsistent trace fails the trial.
+
 ## Make the test build
 
 Use the [native build instructions](../../native/README.md). From MSYS2 CLANG64, give the script a new folder without spaces. It applies [the renderer hooks](renderer.patch) to the pinned reims-vgpu source and adds the [Windows recorder](stages.rs) to the candidate only.
