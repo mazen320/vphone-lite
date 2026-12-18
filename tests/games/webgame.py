@@ -94,14 +94,25 @@ class Game(BaseHTTPRequestHandler):
             self.reply(200, path.stat().st_size, mime, encoding)
             shutil.copyfileobj(f, self.wfile, length=128 * 1024)
 
+    def reject_post(self, status):
+        # A Windows TCP close can lose the response if the client is still
+        # sending the body. Reply first, then discard at most one small chunk.
+        self.close_connection = True
+        self.reply(status)
+        try:
+            self.connection.settimeout(0.25)
+            self.rfile.read1(4096)
+        except OSError:
+            pass  # Timed out or the client already closed.
+
     def do_POST(self):
         if (not self.allowed() or self.path != "/event"
                 or self.headers.get("Origin") != "http://" + self.headers["Host"]):
-            return self.reply(403)
+            return self.reject_post(403)
         try:
             length = int(self.headers.get("Content-Length", -1))
             if not 0 < length <= 512:
-                raise ValueError
+                return self.reject_post(400)
             data = event(self.rfile.read(length))
         except (ValueError, RecursionError):
             return self.reply(400)

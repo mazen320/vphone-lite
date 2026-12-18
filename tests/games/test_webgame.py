@@ -82,6 +82,37 @@ class WebGameTests(unittest.TestCase):
             self.assertEqual(self.request("/event", body=data, origin=same)[0], 204)
             self.assertEqual(json.loads(log.call_args.args[0])[1:], ["start", 100])
 
+    def test_small_rejected_posts_finish_the_response_before_closing(self):
+        import io
+        from unittest.mock import Mock
+        for length, origin, status in [(10, "null", 403), (513, "http://localhost", 400),
+                                       (8192, "http://localhost", 400)]:
+            handler = object.__new__(webgame.Game)
+            handler.server = Mock(hosts={"localhost"})
+            handler.path = "/event"
+            handler.headers = {"Host": "localhost", "Origin": origin, "Content-Length": str(length)}
+            handler.connection = Mock()
+            handler.rfile = io.BytesIO(b"x" * length)
+            handler.reply = Mock(side_effect=lambda code: self.assertEqual(handler.rfile.tell(), 0))
+            with patch.object(webgame, "event") as parse:
+                handler.do_POST()
+                parse.assert_not_called()
+            handler.reply.assert_called_once_with(status)
+            self.assertEqual(handler.rfile.tell(), min(length, 4096))
+            handler.connection.settimeout.assert_called_once_with(0.25)
+            self.assertTrue(handler.close_connection)
+
+    def test_timeout_after_rejection_keeps_the_original_response(self):
+        from unittest.mock import Mock
+        handler = object.__new__(webgame.Game)
+        handler.connection = Mock()
+        handler.rfile = Mock()
+        handler.rfile.read1.side_effect = TimeoutError
+        handler.reply = Mock()
+        handler.reject_post(403)
+        handler.reply.assert_called_once_with(403)
+        handler.rfile.read1.assert_called_once_with(4096)
+
     def test_missing_or_mixed_build(self):
         (self.root / "local.data.unityweb").unlink()
         with self.assertRaises(ValueError):
