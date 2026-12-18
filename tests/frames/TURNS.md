@@ -4,6 +4,8 @@
 
 17 December 2026 · Ryzen 9 9950X3D · 64 GB installed · RTX 3080 · Windows 11 x64 · iPhone 16 · iOS 27.0.1 · 860 × 1864 · Standard graphics · 4 GiB phone · 2 GiB code cache · eight application CPUs and the SEP
 
+The [first-return experiments](BOUNDARY.md) moved the finger turn earlier and later and varied distance at the same elapsed time. Long gaps persisted on the longer excursions.
+
 ## Follow-up with display command timing
 
 On 18 December we repeated the 500 ms test on the same PC. We checked the 16 measured drags from the [display command test](COMMANDS.md) and the eight from the [refresh rate test](PACING.md). Each group below includes the same six boots. All scored drags ran on the CPU group with 96 MiB of L3. Each drag lasted 12 seconds and delivered all 900 moves. The two tests used different developer builds and settings. These totals describe where pauses occurred within a gesture. The builds are unsuitable for a direct performance comparison.

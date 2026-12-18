@@ -56,6 +56,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/frames/test_pipeline.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tests/frames/test_boundary.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/frames/test_pacing.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Check local game hosting, timing and scoring

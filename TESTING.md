@@ -4,6 +4,8 @@
 
 The [direct comparison](tests/phone/WINDOWS.md) tested the original upstream Windows executable and the stripped runtime from Preview 4 with their default CPU placement. It also covers a separate boot using Preview 5's Automatic memory policy with simulated memory readings on the same 64 GB PC.
 
+[Preview 6 testing](tests/frames/BOUNDARY.md) covers a smaller phone on the same PC and 120 short drag trials across the release and developer engines. Automatic now pauses when the final memory readings fall below the estimate. We checked that decision with simulated readings. A physical 16 GB PC remains untested.
+
 ## Latest developer comparisons
 
 - [App launches with direct bit branches](tests/phone/BITS.md) covers Settings, Calendar and Notes with the same translator build and one switch varied.

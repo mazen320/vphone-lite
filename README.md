@@ -2,7 +2,7 @@
 
 A smaller Windows launcher for [vphone-windows](https://github.com/atomsprout/vphone-windows). Check your PC, open an existing virtual phone, or set up a new one with a guided installer.
 
-**[Download for Windows x64](https://github.com/mazen320/vphone-lite/releases/download/v0.2.0-preview.5/vphone-lite-windows-x64.zip)** · [Release notes and SHA-256](https://github.com/mazen320/vphone-lite/releases/tag/v0.2.0-preview.5) · [Windows tests](https://github.com/mazen320/vphone-lite/actions/workflows/windows.yml)
+**[Download for Windows x64](https://github.com/mazen320/vphone-lite/releases/download/v0.2.0-preview.6/vphone-lite-windows-x64.zip)** · [Release notes and SHA-256](https://github.com/mazen320/vphone-lite/releases/tag/v0.2.0-preview.6) · [Windows tests](https://github.com/mazen320/vphone-lite/actions/workflows/windows.yml)
 
 **Preview 0.2 is unsigned.** We created an iPhone 16 in WSL, booted iOS 27.0.1 and tested app launches and scrolling on one Windows 11 PC with a Ryzen 9 9950X3D and an RTX 3080. The first boot took about 11 minutes. [Test coverage and limits](TESTING.md). Back up your phone before trying the preview. No Apple software or phone image is included.
 
