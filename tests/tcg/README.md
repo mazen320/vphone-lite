@@ -2,6 +2,8 @@
 
 [bench.py](bench.py) exercises the real AArch64 translator with a small, self-contained instruction stream. It needs Python 3.9+ and a trusted QEMU executable with its dependencies. The test uses a temporary guest RAM image, one vCPU by default, 64 MiB of RAM, a 64 MiB TCG cache, no guest disk or networking, and no Apple software. Each guest shuts down through PSCI. Each child has a 60-second timeout.
 
+See the [longer-block experiment](LONGER.md) for conditional branch exits, alias and exception checks, and results at three branch limits.
+
 ## Single-bit branches
 
 Read the [generated code sizes and two batches of loop timings](BRANCHES.md) before interpreting the results.

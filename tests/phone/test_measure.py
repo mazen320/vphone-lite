@@ -262,6 +262,11 @@ class Helpers(unittest.TestCase):
         q.cmd.return_value = {"return": "gen code size 123/268430336\r\nTB count 2\r\n"
                               "TB record stride    256 bytes\r\nTB flush count 0\r\n"}
         self.assertEqual(translation_stats(q)["record_stride"], 256)
+        self.assertNotIn("side_limit", translation_stats(q))
+        for ending in ("\n", "\r\n"):
+            q.cmd.return_value["return"] += "Lite side limit     5" + ending
+            self.assertEqual(translation_stats(q)["side_limit"], 5)
+            q.cmd.return_value["return"] = q.cmd.return_value["return"].split("Lite side")[0]
 
     def test_arena_identification(self):
         records = module("records", HERE.parent / "tcg" / "records.py")

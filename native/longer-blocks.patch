@@ -1,0 +1,163 @@
+diff --git a/target/arm/tcg/translate.h b/target/arm/tcg/translate.h
+--- a/target/arm/tcg/translate.h
++++ b/target/arm/tcg/translate.h
+@@ -31,6 +31,7 @@
+     DisasContextBase base;
+     /* vphone-linux VPHONE_LONG_TB: side exits, emitted after the TB's end. */
+     int vphone_nside;
++    unsigned lite_used_exits;
+     /* vphone-linux VPHONE_FLAGS: the last compare, for conditions after it. */
+     enum { VPHONE_CC_NONE, VPHONE_CC_SUB, VPHONE_CC_LOGIC } vphone_cc;
+     bool vphone_cc_sf;
+@@ -45,7 +46,7 @@
+         target_ulong pc_curr;
+         int64_t diff;
+         VphoneSideCompare lite_cmp;
+-    } vphone_side[TB_JMP_SIDE_SLOTS];
++    } vphone_side[TB_JMP_SLOTS]; /* Translation scratch only. */
+     const ARMISARegisters *isar;
+ 
+     /* The address of the current instruction being translated. */
+diff --git a/target/arm/tcg/translate-a64.c b/target/arm/tcg/translate-a64.c
+--- a/target/arm/tcg/translate-a64.c
++++ b/target/arm/tcg/translate-a64.c
+@@ -32,6 +32,7 @@
+ static TCGv_i64 cpu_X[32];
+ static TCGv_i64 cpu_pc;
+ static bool lite_split_enabled;
++static int vphone_side_limit;
+ 
+ /* Load/store exclusive handling */
+ static TCGv_i64 cpu_exclusive_high;
+@@ -83,14 +84,28 @@
+ void a64_translate_init(void)
+ {
+     const char *split = getenv("VPHONE_LITE_SPLIT_CC");
++    const char *blocks = getenv("VPHONE_LONG_TB");
++    int limit = blocks && *blocks ? atoi(blocks) : 0;
+     int i;
+ 
++    vphone_side_limit = MIN(MAX(limit, 0), TB_JMP_SIDE_SLOTS);
+     lite_split_enabled = split && !strcmp(split, "1");
+ #ifdef VPHONE_LITE_COMPACT_TB
+     /* Native Windows x64 only. This runs once before vCPU allocation. */
+     const char *dispatch = getenv("VPHONE_LITE_DISPATCH");
++    const char *side = getenv("VPHONE_LITE_SIDE_EXITS");
+ 
+     lite_dispatch_enabled = dispatch && !strcmp(dispatch, "1");
++    /* Extend only the launcher's normal three-exit setting. */
++    QEMU_BUILD_BUG_ON(TB_JMP_SIDE_SLOTS != 3 || TB_JMP_SLOTS != 5);
++    if (blocks && !strcmp(blocks, "3") && side &&
++        (!strcmp(side, "4") || !strcmp(side, "5"))) {
++        vphone_side_limit = side[0] - '0';
++    }
++#ifndef CONFIG_USER_ONLY
++    extern int lite_a64_reported_limit;
++    lite_a64_reported_limit = vphone_side_limit;
++#endif
+ #endif
+ 
+     cpu_pc = tcg_global_mem_new_i64(tcg_env,
+@@ -1298,6 +1309,7 @@
+ static void gen_goto_tb(DisasContext *s, int n, int64_t diff)
+ {
+     if (use_goto_tb(s, s->pc_curr + diff)) {
++        s->lite_used_exits |= 1u << n;
+         /*
+          * For pcrel, the pc must always be up-to-date on entry to
+          * the linked TB, so that it can use simple additions for all
+@@ -1320,6 +1332,7 @@
+         if (s->ss_active) {
+             gen_step_complete_exception(s);
+         } else if ((tb_cflags(s->base.tb) & CF_PCREL) && vphone_xpage_links()) {
++            s->lite_used_exits |= 1u << n;
+             gen_goto_tb_checked(s, n);
+         } else {
+             vphone_gen_lookup_stat(s, n == 1 && diff == 4 ? 10 : 11);
+@@ -2464,27 +2477,21 @@
+  * instructions here, so guest registers go to memory and back that often.
+  * VPHONE_LONG_TB=<n> (0, the default: off; at most TB_JMP_SIDE_SLOTS) lets a
+  * TB go on past up to n forward conditional branches: the taken way is a
+- * side exit with a link slot of its own, put after the TB's end, so registers
+- * stay where they are on the way that goes on. With it a forward B within the
+- * page is followed too (VPHONE_LONG_TB_FOLLOW=0: not); the TB then covers the
+- * code it skipped, which only makes an invalidation wider.
++ * side exit emitted after the TB's end, so the continuing path can reuse
++ * registers. On Windows x64 with n=3, VPHONE_LITE_SIDE_EXITS=4 or 5 adds
++ * exits that can borrow idle link slots. Long TBs follow a forward B within
++ * the same page unless VPHONE_LONG_TB_FOLLOW=0. The TB then covers the
++ * skipped code, which only makes an invalidation wider.
+  * A backward branch ends the TB as before: it is a loop, usually taken, and
+  * the TB's start is where interrupts are noticed.
+  */
+ static int vphone_long_tb(DisasContext *s)
+ {
+-    static int max = -1;
+-
+-    if (unlikely(max < 0)) {
+-        const char *e = getenv("VPHONE_LONG_TB");
+-        int n = e && *e ? atoi(e) : 0;
+-        max = MIN(MAX(n, 0), TB_JMP_SIDE_SLOTS);
+-    }
+-    if (!max || s->ss_active || vphone_ab("long_tb_off") ||
++    if (!vphone_side_limit || s->ss_active || vphone_ab("long_tb_off") ||
+         (tb_cflags(s->base.tb) & (CF_USE_ICOUNT | CF_NO_GOTO_TB | CF_COUNT_MASK))) {
+         return 0;
+     }
+-    return max;
++    return vphone_side_limit;
+ }
+ 
+ /* A conditional branch to pc_curr + @diff: may the TB go on after it? */
+@@ -2564,7 +2571,25 @@
+         if (s->vphone_side[i].lite_cmp.lhs) {
+             lite_restore_cc(s->vphone_side[i].lite_cmp);
+         }
+-        gen_goto_tb(s, 2 + i, s->vphone_side[i].diff);
++        /*
++         * The terminal path was emitted first. Keep slots 2..4 for the
++         * original side exits. Borrow 0 or 1 only when no direct or checked
++         * jump has claimed it. Each slot can have only one destination.
++         */
++        if (i < TB_JMP_SIDE_SLOTS) {
++            gen_goto_tb(s, 2 + i, s->vphone_side[i].diff);
++        } else if (!(s->lite_used_exits & 1)) {
++            gen_goto_tb(s, 0, s->vphone_side[i].diff);
++        } else if (!(s->lite_used_exits & 2)) {
++            gen_goto_tb(s, 1, s->vphone_side[i].diff);
++        } else {
++            /* Recompute the target from this edge's saved PC. Avoid the
++             * terminal instruction's return stack and indirect cache. */
++            gen_a64_update_pc(s, s->vphone_side[i].diff);
++            vphone_gen_lookup_stat(s, 0);
++            tcg_gen_lookup_and_goto_ptr();
++            s->base.is_jmp = DISAS_NORETURN;
++        }
+     }
+ }
+ 
+diff --git a/accel/tcg/tcg-stats.c b/accel/tcg/tcg-stats.c
+--- a/accel/tcg/tcg-stats.c
++++ b/accel/tcg/tcg-stats.c
+@@ -18,6 +18,11 @@
+ #include "tb-context.h"
+ #include <math.h>
+ 
++#ifdef VPHONE_LITE_COMPACT_TB
++/* Set before worker startup by the AArch64 translator, if present. */
++int lite_a64_reported_limit = -1;
++#endif
++
+ static void dump_drift_info(GString *buf)
+ {
+     if (!icount_enabled()) {
+@@ -185,6 +190,9 @@
+ #ifdef VPHONE_LITE_COMPACT_TB
+     g_string_append_printf(buf, "TB record stride    %zu bytes\n",
+                            ROUND_UP(sizeof(TranslationBlock), qemu_icache_linesize));
++    if (lite_a64_reported_limit >= 0) {
++        g_string_append_printf(buf, "Lite side limit     %d\n", lite_a64_reported_limit);
++    }
+ #endif
+     g_string_append_printf(buf, "TB avg target size  %zu max=%zu bytes\n",
+                            nb_tbs ? tst.target_size / nb_tbs : 0,

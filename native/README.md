@@ -5,6 +5,7 @@ The default Lite package keeps the verified upstream executable. This directory 
 | Patch | Switch in the candidate process | What changes |
 | --- | --- | --- |
 | [Compact translation records](compact-tb.patch) | Select **Compact** in a native build | Pass a jump destination directly to the x64 patcher. The 64-byte aligned storage per translated block drops from 320 to 256 bytes. |
+| [Longer ARM64 blocks](longer-blocks.patch) | `VPHONE_LITE_SIDE_EXITS=4` or `5` with `VPHONE_LONG_TB=3` | Reuse unclaimed terminal jump slots for extra forward branches. [Checks and measurements](../tests/tcg/LONGER.md). |
 | [Indirect call cache](dispatch-cache.patch) | `VPHONE_LITE_DISPATCH=1` | After a single-target cache mismatch, check a small per-CPU table for a previously verified destination. |
 | [Single-bit branches](bit-test.patch) | `VPHONE_LITE_BIT_TEST=1` | For ARM64 TBZ and TBNZ, let the Windows x64 backend test one bit directly. Preserve the original exit paths and guest flags. See the [checks](../tests/tcg/README.md#single-bit-branches). |
 | [Precise flags](precise-flags.patch) | `VPHONE_LITE_SPLIT_CC=1` | Compare unchanged register operands directly for eligible forward conditional exits. Recompute the architecturally visible NZCV flags on both edges. Ordinary TCG liveness can then eliminate overwritten writes without discarding fault state. |

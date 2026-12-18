@@ -290,6 +290,9 @@ def translation_stats(q, arena_pid=None):
     stride = re.search(r"^TB record stride\s+(\d+) bytes", text, re.M)
     if stride:
         stats["record_stride"] = int(stride[1])
+    limit = re.search(r"^Lite side limit[ \t]+([0-5])\r?$", text, re.M)
+    if limit:
+        stats["side_limit"] = int(limit[1])
     if arena_pid is not None:
         records = module("records", HERE.parent / "tcg" / "records.py")
         stats["arena"] = records.arena_totals(stats["capacity"], records.reservations(arena_pid))
