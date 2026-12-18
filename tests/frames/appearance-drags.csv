@@ -1,0 +1,9 @@
+run,round,position,leg_ms,seconds,scheduling,moves,skipped,frames,updates_per_s,cpu_cores,interval_p50_ms,interval_p95_ms,interval_p99_ms,longest_ms,inside_max_ms,outside_max_ms,first_ms,tail_ms,gaps_50,gaps_crossing_turn,inside_long_ms,outside_long_ms
+appearance1-top,1,top,500,12,original,900,0,1086,91.55,4.221,9.507,16.889,70.298,88.257,0.47,88.038,19.529,55.455,11,11,2.206,858.349
+appearance1-inset,1,inset,500,12,original,900,0,920,77.74,3.733,10.078,25.253,33.03,44.35,2.305,44.101,6.835,28.523,0,0,0.0,0.0
+appearance2-top,1,top,500,12,original,900,0,1088,90.55,2.773,8.734,17.921,60.527,79.299,0.518,79.127,5.861,55.958,12,11,2.185,798.648
+appearance2-inset,1,inset,500,12,original,900,0,899,75.12,3.036,10.194,24.793,33.753,270.341,6.879,270.21,1.462,4.618,3,1,0.957,554.249
+appearance3-top,1,top,500,12,original,900,0,1093,92.09,2.779,8.879,17.38,59.911,76.539,0.596,76.35,2.548,60.447,12,11,2.071,777.587
+appearance3-inset,1,inset,500,12,original,900,0,932,77.75,2.453,10.091,25.24,33.032,42.998,1.686,42.829,7.668,2.775,0,0,0.0,0.0
+appearance4-top,1,top,500,12,original,900,0,1115,94.02,2.934,9.119,16.895,55.677,78.954,0.482,78.825,9.694,56.821,12,11,1.692,875.429
+appearance4-inset,1,inset,500,12,original,900,0,939,78.55,2.436,9.948,24.985,32.177,35.006,0.479,34.891,5.613,6.966,0,0,0.0,0.0

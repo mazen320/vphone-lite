@@ -4,6 +4,8 @@ The length of the swipe and where it started both mattered. From the top of Sett
 
 18 December 2026 · One Windows 11 PC · Ryzen 9 9950X3D · 64 GB · RTX 3080 · iPhone 16 · iOS 27.0.1 · 860 × 1864 at 60 Hz · Standard graphics · 4 GiB phone · 2 GiB translation cache · 8 application CPUs plus SEP · 96 MiB L3 group
 
+The [appearance comparison](APPEARANCE.md) repeats these swipes with the iOS Reduce Transparency setting on and off. All 16 long swipes from the top paused.
+
 The [CPU measurements](RETURN.md) repeat the matched-delay comparison with eight trials per condition and count cycles on each application CPU thread.
 
 ## Move the turn by 80 ms

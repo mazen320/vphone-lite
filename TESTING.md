@@ -12,6 +12,7 @@ The [Orbit comparison](tests/games/Orbit/WINDOWS.md) checks the Preview 6 and up
 
 - [Releasing translation records on a cache clear](tests/phone/TRIM-RECORDS.md) reduced average resident memory by 298 MiB across two pairs of boots. Both settings recorded 23 long gaps.
 - [Smaller translation records in iOS](tests/phone/NARROW.md) reduced mean working set by 187 MiB across two pairs of boots. One launch opened the wrong app and one drag had 29 long gaps. This layout remains experimental.
+- [Reduce Transparency in iOS](tests/frames/APPEARANCE.md) left the long return pause intact. On one shorter path the number of pauses rose from one to seven out of eight.
 - [A high-resolution Windows timer](tests/frames/WAIT.md) reduced median callback lateness by 42%. All four long swipes from the top still paused on both boots.
 - [Interrupt delivery during a pause](tests/frames/IRQ.md) traces the virtual timer and graphics interrupts through four long pauses.
 - [Graphics register writes](tests/frames/STORES.md) measures how much of each pause occurred before QEMU received a write, and how long it waited on the global lock.
