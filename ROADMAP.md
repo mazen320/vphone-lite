@@ -45,6 +45,8 @@ The [virtual touchscreen trace](tests/frames/HID.md) recorded at least three tou
 
 The [two-boot timing study](tests/frames/FLOW.md) placed 98.8% of long-gap time before the next host display request. Trace guest frame production and earlier GPU work during [the top-of-list turn](tests/frames/TURNS.md). A long gap overlapped every return to the starting finger position in the eight main top-of-list drags. Compare the opposite turn on the same clock.
 
+In the [command reader test](tests/frames/FIFO.md), the median display wake request came 70.6 ms into an 80.3 ms gap. The reader then took 8.5 microseconds to reach the command. Compare guest scheduling, timer delivery and UI work before the wake. Repeat both the fixed and varied return speeds.
+
 - Align guest updates, CPU waits, graphics requests, shader compilation, GPU work and presentation on one clock. For each long gap, identify the first stage that ran late. Separate intentional still frames and gesture boundaries.
 - Measure lock contention on writes to the virtual graphics device and time waiting for the renderer. Keep synchronization intact until a trace shows a material delay and concurrency tests cover the proposed change.
 - If pipeline compilation blocks input, prioritize pipelines needed by the current frame and defer speculative work until idle. Measure a cold shader cache and a warm cache. Check rendered output and input latency before promoting a change.
