@@ -30,27 +30,30 @@ def reservations(pid, *, code=False):
 
 
 def process_reservations(handle, *, code):
-    """Read allocation metadata using a caller-owned Windows process handle."""
+    """Read allocation metadata. With code=None return (code, data) in one scan."""
     if os.name != "nt" or c.sizeof(c.c_void_p) != 8:
         raise RuntimeError("Allocation measurements require 64-bit Windows Python.")
     k = c.WinDLL("kernel32", use_last_error=True)
     k.VirtualQueryEx.argtypes = [w.HANDLE, c.c_void_p, c.POINTER(Region), c.c_size_t]
     k.VirtualQueryEx.restype = c.c_size_t
-    result = {}
+    ranges = {4: {}, 0x40: {}} if code is None else {0x40 if code else 4: {}}
     start, r = 0, Region()
     while k.VirtualQueryEx(handle, start, c.byref(r), c.sizeof(r)):
-        if r.kind == 0x20000 and r.protection == (0x40 if code else 4):
+        if r.kind == 0x20000 and r.protection in ranges:
             # MEM_PRIVATE. Code reserves executable pages. The arena uses plain data.
-            totals = result.setdefault(r.allocation, [0, 0, 0] if code else [0, 0])
+            executable = r.protection == 0x40
+            totals = ranges[r.protection].setdefault(r.allocation, [0, 0, 0] if executable else [0, 0])
             totals[0] += r.size
             if r.state == 0x1000:  # MEM_COMMIT
                 totals[1] += r.size
-                if code and r.current == 0x40:
+                if executable and r.current == 0x40:
                     totals[2] += r.size
         start = (r.base or 0) + r.size
     if c.get_last_error() != 87:  # ERROR_INVALID_PARAMETER at end of address space
         raise c.WinError(c.get_last_error())
-    return list(result.values())
+    if code is None:
+        return list(ranges[0x40].values()), list(ranges[4].values())
+    return list(ranges[0x40 if code else 4].values())
 
 
 def code_totals(cache_mib, ranges):

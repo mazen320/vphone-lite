@@ -1,0 +1,130 @@
+diff --git a/util/lite-precise-wait.h b/util/lite-precise-wait.h
+new file mode 100644
+--- /dev/null
++++ b/util/lite-precise-wait.h
+@@ -0,0 +1,85 @@
++/*
++ * Optional Windows main-loop deadline helper. SPDX-License-Identifier: MIT
++ * Include after GPollFD, the Win32 API and qemu_poll_ns are declared.
++ */
++#ifndef QEMU_LITE_PRECISE_WAIT_H
++#define QEMU_LITE_PRECISE_WAIT_H
++
++#if defined(_WIN64) && defined(__x86_64__) && \
++    defined(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)
++static void lite_timer_close(gpointer timer)
++{
++    if (timer != INVALID_HANDLE_VALUE) {
++        CloseHandle(timer);
++    }
++}
++
++static int lite_poll_ns(GPollFD *fds, guint nfds, guint capacity,
++                        int64_t timeout_ns)
++{
++    static GPrivate key = G_PRIVATE_INIT(lite_timer_close);
++    const int64_t ms = 1000000;
++    LARGE_INTEGER due;
++    HANDLE timer;
++    int ret;
++
++    /* Leave room for both our handle and a possible Windows message queue.
++     * Never turn a nonblocking poll or an infinite wait into a timed wait. */
++    if (timeout_ns <= 0 || timeout_ns >= 20 * ms || !(timeout_ns % ms) ||
++        nfds >= capacity || nfds >= MAXIMUM_WAIT_OBJECTS - 1) {
++        return qemu_poll_ns(fds, nfds, timeout_ns);
++    }
++
++    /* A thread owns its auto-reset timer. Cache unsupported/disabled too. */
++    timer = g_private_get(&key);
++    if (!timer) {
++        const char *enable = getenv("VPHONE_LITE_PRECISE_WAIT");
++
++        if (enable && !strcmp(enable, "1")) {
++            timer = CreateWaitableTimerExW(NULL, NULL,
++                                           CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
++                                           TIMER_MODIFY_STATE | SYNCHRONIZE);
++        }
++        if (!timer) {
++            timer = INVALID_HANDLE_VALUE;
++        }
++        g_private_set(&key, timer);
++    }
++    if (timer == INVALID_HANDLE_VALUE) {
++        return qemu_poll_ns(fds, nfds, timeout_ns);
++    }
++
++    /* Negative relative time, rounded up to the next 100 ns tick. */
++    due.QuadPart = -((timeout_ns + 99) / 100);
++    if (!SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) {
++        g_private_replace(&key, INVALID_HANDLE_VALUE);
++        return qemu_poll_ns(fds, nfds, timeout_ns);
++    }
++
++    /* Append last so real events have priority. Keep the original timeout
++     * as a backstop and never poll twice (some handles are auto-reset). */
++    fds[nfds] = (GPollFD) { .fd = (DWORD_PTR)timer, .events = G_IO_IN };
++    ret = qemu_poll_ns(fds, nfds + 1, timeout_ns);
++    if (ret > 0 && fds[nfds].revents) {
++        /* A timer wake alone is a timeout. Preserve simultaneous events. */
++        ret = 0;
++        for (guint i = 0; i < nfds; i++) {
++            ret += fds[i].revents != 0;
++        }
++    } else if (ret >= 0 && !CancelWaitableTimer(timer)) {
++        g_private_replace(&key, INVALID_HANDLE_VALUE);
++    }
++    /* On a poll error preserve errno. The next successful arm resets the
++     * private one-shot, which is absent from every ordinary wait. */
++    fds[nfds] = (GPollFD) { 0 };
++    return ret;
++}
++#else
++static int lite_poll_ns(GPollFD *fds, guint nfds, guint capacity,
++                        int64_t timeout_ns)
++{
++    return qemu_poll_ns(fds, nfds, timeout_ns);
++}
++#endif
++
++#endif
+diff --git a/util/main-loop.c b/util/main-loop.c
+--- a/util/main-loop.c
++++ b/util/main-loop.c
+@@ -38,6 +38,8 @@
+ 
+ #ifndef _WIN32
+ #include <sys/wait.h>
++#else
++#include "lite-precise-wait.h"
+ #endif
+ 
+ #ifndef _WIN32
+@@ -463,6 +465,7 @@
+ {
+     GMainContext *context = g_main_context_default();
+     GPollFD poll_fds[1024 * 2]; /* this is probably overkill */
++    guint poll_count;
+     int select_ret = 0;
+     int g_poll_ret, ret, i, n_poll_fds;
+     PollingEntry *pe;
+@@ -502,7 +505,8 @@
+     g_main_context_prepare(context, &max_priority);
+     n_poll_fds = g_main_context_query(context, max_priority, &poll_timeout,
+                                       poll_fds, ARRAY_SIZE(poll_fds));
+-    assert(n_poll_fds + w->num <= ARRAY_SIZE(poll_fds));
++    poll_count = n_poll_fds + w->num;
++    assert(poll_count <= ARRAY_SIZE(poll_fds));
+ 
+     for (i = 0; i < w->num; i++) {
+         poll_fds[n_poll_fds + i].fd = (DWORD_PTR)w->events[i];
+@@ -521,7 +525,8 @@
+ 
+     replay_mutex_unlock();
+ 
+-    g_poll_ret = qemu_poll_ns(poll_fds, n_poll_fds + w->num, poll_timeout_ns);
++    g_poll_ret = lite_poll_ns(poll_fds, poll_count, ARRAY_SIZE(poll_fds),
++                              poll_timeout_ns);
+ 
+     replay_mutex_lock();
+ 

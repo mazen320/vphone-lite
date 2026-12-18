@@ -61,12 +61,28 @@ def metrics(host, proc, reads):
                 faults=proc.faults)
 
 
-def code_metrics(records, handle, cache):
-    sizes = records.code_totals(cache, records.process_reservations(handle, code=True))
-    return {"code_" + key + "_mib": round(value / 2**20, 3) for key, value in sizes.items()}
+def valid_capacity(cache, capacity):
+    # tcg_code_capacity excludes one 4 KiB guard and a 1 KiB high-water
+    # margin per region. tcg_n_regions budgets at least 2 MiB per region.
+    if not cache or capacity <= 0:
+        return False
+    regions, remainder = divmod(cache * 2**20 - capacity, 4096 + 1024)
+    return not remainder and 1 <= regions <= cache // 2
 
 
-def sampler(stack, pid, cache=None):
+def code_metrics(records, handle, cache, arena=None):
+    if arena is None:
+        code = records.process_reservations(handle, code=True)
+    else:
+        code, data = records.process_reservations(handle, code=None)
+    allocations = {"code": records.code_totals(cache, code)}
+    if arena is not None:
+        allocations["arena"] = records.arena_totals(arena, data)
+    return {f"{name}_{key}_mib": round(value / 2**20, 3)
+            for name, sizes in allocations.items() for key, value in sizes.items()}
+
+
+def sampler(stack, pid, cache=None, arena=None):
     kernel = c.WinDLL("kernel32", use_last_error=True)
     api = c.WinDLL("psapi", use_last_error=True)
     kernel.OpenProcess.argtypes = (c.c_uint32, c.c_int, c.c_uint32)
@@ -104,7 +120,7 @@ def sampler(stack, pid, cache=None):
         row = metrics(host, proc, rate)
         if cache:
             try:
-                row.update(code_metrics(records, handle, cache))
+                row.update(code_metrics(records, handle, cache, arena))
             except (OSError, RuntimeError):
                 if exited():
                     return None
@@ -155,12 +171,17 @@ def main():
     p.add_argument("--seconds", type=int, default=3600)
     p.add_argument("--code-mib", type=int, choices=(1024, 2048, 3072, 4096),
                    help="Also track the translator's code allocation of this exact size in MiB.")
+    p.add_argument("--arena", type=int, metavar="CAPACITY_BYTES",
+                   help="Track translation records too. Supply the verified info jit usable code "
+                        "capacity in bytes for this configuration, alongside --code-mib.")
     args = p.parse_args()
+    if args.arena is not None and not valid_capacity(args.code_mib, args.arena):
+        p.error("--arena needs --code-mib and its usable code capacity in bytes, excluding guards and margins.")
     if not 1 <= args.seconds <= 86400 or args.out.suffix.lower() != ".csv" or args.out.exists():
         p.error("Choose 1 to 86400 seconds and a new CSV path.")
     state = measure.session(args.vm)
     with ExitStack() as stack:
-        sample = sampler(stack, int(state["Pid"]), args.code_mib)
+        sample = sampler(stack, int(state["Pid"]), args.code_mib, args.arena)
         # Recheck after opening the handle so an intervening PID reuse cannot redirect sampling.
         if state != measure.session(args.vm):
             raise RuntimeError("The phone session changed.")

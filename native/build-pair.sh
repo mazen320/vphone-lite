@@ -60,9 +60,9 @@ build_one() {
 cpu_patches=(precise-flags tlb-index compact-tb dispatch-cache bit-test longer-blocks linked-exits)
 if [[ $timing == 1 ]]; then cpu_patches+=(translation-time); fi
 if [[ $fixed_tlb == 1 ]]; then cpu_patches+=(fixed-tlb); fi
-if [[ $lazy_code == 1 ]]; then cpu_patches+=(lazy-code); fi
+if [[ $lazy_code == 1 ]]; then cpu_patches+=(lazy-code trim-records); fi
 if [[ $edges == 1 ]]; then cpu_patches+=(edge-coverage entry-census); fi
-cpu_patches+=(page-pc fold-poll packed-pc jump-span)
+cpu_patches+=(page-pc fold-poll packed-pc jump-span precise-wait)
 apply_cpu_patches() {
     local repo=$1 patch
     shift
@@ -82,6 +82,10 @@ apply_cpu_patches() {
 )
 build_one reference
 apply_cpu_patches "$cpu"
+clang -O2 -Wall -Wextra -Werror -I"$cpu/util" "$lite/tests/tcg/precise_wait.c" \
+    $(pkg-config --cflags --libs glib-2.0) -o precise-wait-test.exe
+VPHONE_LITE_PRECISE_WAIT=0 ./precise-wait-test.exe off
+VPHONE_LITE_PRECISE_WAIT=1 ./precise-wait-test.exe on
 git -C "$gpu" apply "$lite/native/creation-cache.patch"
 if [[ $stages == 1 ]]; then
     renderer="$work/source/external/reims-vgpu"
@@ -131,6 +135,7 @@ if [[ $fixed_tlb == 1 ]]; then
 fi
 if [[ $lazy_code == 1 ]]; then
     python -B "$lite/tests/tcg/code_commit.py" candidate/qemu-system-aarch64.exe --trim
+    python -B "$lite/tests/tcg/trim_records.py" candidate/qemu-system-aarch64.exe
     python -B "$lite/tests/tcg/bench.py" candidate/qemu-system-aarch64.exe \
         --profile lazy-code --cache 64 --rounds 1 --samples 2
 fi
@@ -164,6 +169,7 @@ if [[ $narrow == 1 ]]; then
         --rounds 2 --samples 2 --remap --frequent --linked
     if [[ $lazy_code == 1 ]]; then
         python -B "$lite/tests/tcg/code_commit.py" "$smaller" --trim
+        python -B "$lite/tests/tcg/trim_records.py" "$smaller"
     fi
     sha256sum "$smaller"
 fi

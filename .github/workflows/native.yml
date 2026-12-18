@@ -7,6 +7,7 @@ on:
       - 'native/*.patch'
       - 'native/*.sh'
       - 'tests/tcg/*.py'
+      - 'tests/tcg/*.c'
       - 'tests/phone/edges.py'
       - 'tests/frames/renderer.patch'
       - 'tests/frames/stages.rs'

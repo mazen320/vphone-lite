@@ -36,6 +36,47 @@ class Pressure(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 pressure.code_metrics(records, 10, 2048)
 
+    def test_arena_needs_usable_capacity(self):
+        self.assertTrue(pressure.valid_capacity(2048, 2147115008))
+        self.assertTrue(pressure.valid_capacity(1024, 2**30 - 40 * 5120))
+        for cache, size in ((None, 2147115008), (1024, 2147115008), (2048, 2**31),
+                            (2048, 0), (2048, 2147115009), (2048, 2**31 - 1025 * 5120)):
+            self.assertFalse(pressure.valid_capacity(cache, size))
+
+    def test_one_scan_for_code_and_records(self):
+        records = pressure.measure.module("records", pressure.measure.HERE.parent / "tcg" / "records.py")
+        mib = 2**20
+        # Recorded reservation for 72 regions with a nominal 2 GiB code cache.
+        regions = iter([(0x40, 1, 64 * mib, True), (0x40, 1, 1984 * mib, False),
+                        (4, 2, 16 * mib, True), (4, 2, 1610350592 - 16 * mib, False)])
+
+        def query(handle, base, ptr, length):
+            region = next(regions, None)
+            if region is None:
+                return 0
+            r = ptr._obj
+            r.protection, r.allocation, r.size, committed = region
+            r.base, r.kind = base, 0x20000
+            r.state, r.current = (0x1000, r.protection) if committed else (0x2000, 0)
+            return length
+
+        kernel = Mock()
+        kernel.VirtualQueryEx.side_effect = query
+        with patch.object(records, "os") as system, \
+                patch.object(records.c, "WinDLL", return_value=kernel, create=True), \
+                patch.object(records.c, "get_last_error", return_value=87, create=True):
+            system.name = "nt"
+            values = pressure.code_metrics(records, 10, 2048, 2147115008)
+        self.assertEqual(kernel.VirtualQueryEx.call_count, 5)
+        self.assertEqual(values, dict(code_reserved_mib=2048, code_committed_mib=64,
+                                      code_executable_mib=64, arena_reserved_mib=1535.75,
+                                      arena_committed_mib=16))
+        data = [1610350592, 16 * mib]
+        for bad in ([], [data, data], [[data[0], mib + 1]]):
+            with patch.object(records, "process_reservations", return_value=([[2048*mib, mib, mib]], bad)):
+                with self.assertRaises(RuntimeError):
+                    pressure.code_metrics(records, 10, 2048, 2147115008)
+
     def test_only_full_duration_gets_completion_mark(self):
         for early in (True, False):
             clock = [0]

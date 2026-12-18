@@ -55,3 +55,20 @@ python -B tests/phone/pressure.py --vm 'F:\TestPhone' --out .build/boot-memory.c
 ```
 
 Keep the raw recording and executable local. Compare code commitment at matching points in the boot. Measure stalls and application behavior separately. An early reduction alone cannot establish reliability on 16 GB PCs.
+
+## Returning record pages too
+
+The [record patch](../../native/trim-records.patch) adds an independent switch to the lazy build. Set `VPHONE_LITE_LAZY_CODE=trim` and `VPHONE_LITE_TRIM_RECORDS=1` in the test process. Keep the record arena enabled. The second switch has no effect when lazy trim cannot activate, including a single CPU or no spare regions. Both the original and [smaller records](NARROW.md) are supported.
+
+After an existing full clear has stopped translation and removed the old lookup trees, the allocator keeps up to 16 MiB of the record area committed. It decommits excess chunks and keeps the whole address reservation. Each thread discards its old generation before using a new chunk. The pre-existing allocator commits each chunk before it is handed to a translator. Decommit failure retains the pages and emits a warning. A subsequent failure to commit follows the existing allocation retry path. Sustained commit exhaustion can cause repeated clears. The change never requests an extra clear to reclaim memory.
+
+Run this against each executable, with its runtime DLLs on the path.
+
+```powershell
+python -B tests/tcg/trim_records.py .build/pair/candidate/qemu-system-aarch64.exe
+python -B tests/tcg/trim_records.py .build/pair/narrow/qemu-system-aarch64.exe
+```
+
+The [test](trim_records.py) uses six fresh ARM64 guests per executable. Four virtual CPUs reserve distinct code regions, with the first running a reverse chain of additions. At 32 MiB of code the record allocation reserves 24 MiB. Check the checksum and number of live translations before exhaustion, shortly after one clear and after allocating past the retained prefix. Expected commitments after the clear are 24 MiB on the control and 16 MiB with trimming. After refill they are 24 MiB and 20.25 MiB. These endpoints check allocation behavior. Filling the arena again can still reach its old peak.
+
+For the iOS experiment, `pressure.py --code-mib 2048 --arena 2147115008` samples both allocations in a single Windows metadata scan. Use the actual `info jit` code capacity in bytes for the selected CPU count. This example uses eight application CPUs plus SEP. Keep the recording private and use [memory_report.py](../phone/memory_report.py) to compare equivalent sessions. A clear and refill between samples can escape detection.

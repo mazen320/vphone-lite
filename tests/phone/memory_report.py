@@ -9,6 +9,7 @@ import sys
 
 FIELDS = ("seconds", "private_mib", "resident_mib", "peak_commit_mib", "peak_resident_mib")
 CODE = ("code_reserved_mib", "code_committed_mib", "code_executable_mib")
+ARENA = ("arena_reserved_mib", "arena_committed_mib")
 ARMS = ("control", "candidate")
 
 
@@ -17,7 +18,13 @@ def recording(source):
     header = reader.fieldnames or []
     if len(header) != len(set(header)):
         raise ValueError("Repeated column name")
-    fields = FIELDS + (CODE if any(k in header for k in CODE) else ())
+    fields = FIELDS
+    if any(k in header for k in CODE + ARENA):
+        fields += CODE
+    if any(k in header for k in ARENA):
+        fields += ARENA
+    if not set((*fields, "complete")).issubset(header):
+        raise ValueError("Missing measurement column")
     rows, done = [], False
     for data in reader:
         if done or data["complete"] not in ("0", "1") or None in data:
@@ -35,6 +42,16 @@ def recording(source):
                 raise ValueError("Invalid code allocation")
             if rows and row[CODE[0]] != rows[0][CODE[0]]:
                 raise ValueError("Code reservation changed")
+        if ARENA[0] in row:
+            reserved, committed = (row[k] for k in ARENA)
+            # A quarter-MiB chunk covers the final partial chunk of 3/4
+            # usable code capacity. At most 5 KiB per 2 MiB is unusable.
+            upper = row[CODE[0]] * 0.75
+            if (not upper * (1 - 5 / 2048) <= reserved <= upper or
+                    not 0 < committed <= reserved or reserved % 0.25 or committed % 0.25):
+                raise ValueError("Invalid record allocation")
+            if rows and reserved != rows[0][ARENA[0]]:
+                raise ValueError("Record reservation changed")
         rows.append(row)
     if not done or len(rows) < 2 or rows[0]["seconds"] != 0:
         raise ValueError("Expected a complete recording starting at zero")
@@ -56,10 +73,15 @@ def metrics(rows):
                mean_private_mib=average("private_mib"), mean_resident_mib=average("resident_mib"),
                peak_commit_mib=max(r["peak_commit_mib"] for r in rows),
                peak_resident_mib=max(r["peak_resident_mib"] for r in rows))
-    if CODE[0] in rows[0]:
-        out.update(code_reserved_mib=rows[0][CODE[0]], mean_code_mib=average(CODE[1]),
-                   largest_code_drop_mib=round(max([0] + [a[CODE[1]] - b[CODE[1]] for a, b, _ in spans()]), 3),
-                   last_code_mib=rows[-1][CODE[1]])
+    for name, fields in (("code", CODE), ("arena", ARENA)):
+        if fields[0] in rows[0]:
+            key = fields[1]
+            out[fields[0]] = rows[0][fields[0]]
+            out[f"mean_{name}_mib"] = average(key)
+            out[f"peak_{name}_mib"] = max(r[key] for r in rows)
+            drop = max(a[key] - b[key] for a, b, _ in spans())
+            out[f"largest_{name}_drop_mib"] = round(max(0, drop), 3)
+            out[f"last_{name}_mib"] = rows[-1][key]
     return out
 
 
@@ -68,9 +90,9 @@ def compare(pairs):
     for control, candidate in pairs:
         pair = dict(control=metrics(control), candidate=metrics(candidate))
         for m in pair.values():
-            spec = (round(m["seconds"]), m.get("code_reserved_mib"))
+            spec = (round(m["seconds"]), m.get(CODE[0]), m.get(ARENA[0]))
             if expected is not None and spec != expected:
-                raise ValueError("Use matching durations and code reservations")
+                raise ValueError("Use matching durations and code and record reservations")
             expected = spec
         reports.append(pair)
     if not reports:
@@ -101,7 +123,7 @@ def main():
             pairs.append(pair)
         report = compare(pairs)
     except (OSError, KeyError, TypeError, ValueError, csv.Error, OverflowError):
-        p.error("Expected complete, matched recordings from pressure.py. Check headers, duration and code size.")
+        p.error("Expected matched recordings from pressure.py. Check headers, duration and reservations.")
     if args.samples:
         fields = ["pair", "arm", *pairs[0][0][0]]
         writer = csv.DictWriter(sys.stdout, fieldnames=fields, lineterminator="\n")

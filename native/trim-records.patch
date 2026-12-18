@@ -1,0 +1,95 @@
+diff --git a/include/tcg/tcg.h b/include/tcg/tcg.h
+--- a/include/tcg/tcg.h
++++ b/include/tcg/tcg.h
+@@ -644,7 +644,7 @@
+ TranslationBlock *tcg_tb_alloc(TCGContext *s);
+ void tcg_tb_alloc_overflowed(void);
+ void tcg_tb_alloc_undo(TCGContext *s, TranslationBlock *tb, void *code);
+-void tcg_tb_arena_reset(void);
++void tcg_tb_arena_reset(bool trim_records);
+ 
+ void tcg_region_reset_all(void);
+ /* vphone-linux region recycling (accel/tcg/tb-maint.c) */
+diff --git a/tcg/region.c b/tcg/region.c
+--- a/tcg/region.c
++++ b/tcg/region.c
+@@ -88,6 +88,7 @@
+     unsigned next_initial;  /* next dedicated thread region */
+     size_t committed;       /* prefix whose code pages are committed */
+     bool trim;              /* decommit excess regions only on a full flush */
++    bool trim_records;      /* also return unused record chunks on that flush */
+ } lite_code;
+ #endif
+ 
+@@ -618,11 +619,13 @@
+     qemu_mutex_unlock(&region.lock);
+ 
+     tcg_region_tree_reset_all();
+-    tcg_tb_arena_reset();
+ #ifdef LITE_LAZY_CODE
++    tcg_tb_arena_reset(lite_code.trim_records);
+     if (lite_code.trim) {
+         lite_trim_regions();
+     }
++#else
++    tcg_tb_arena_reset(false);
+ #endif
+ }
+ 
+@@ -1011,8 +1014,12 @@
+             !(large && !strcmp(large, "1")) &&
+             !(recycle && *recycle && *recycle != '0') &&
+             !(ab && strstr(ab, "tb_recycle"))) {
++            const char *records = getenv("VPHONE_LITE_TRIM_RECORDS");
++
+             lite_code.initial = max_threads;
+             lite_code.trim = !strcmp(lazy, "trim");
++            lite_code.trim_records = lite_code.trim && records &&
++                                     !strcmp(records, "1");
+             region.current = max_threads;
+         }
+     }
+diff --git a/tcg/tcg.c b/tcg/tcg.c
+--- a/tcg/tcg.c
++++ b/tcg/tcg.c
+@@ -1913,6 +1913,7 @@
+         vta_tgen = gen;
+         vta_cur = vta_end = NULL;
+         vta_last_tb = NULL;
++        vta_last_code = NULL;
+         vta_overflow = false;
+     }
+     /* The last structure was not used if no code followed it: hand it out again. */
+@@ -1968,9 +1969,31 @@
+ }
+ 
+ /* Every TB is gone (a flush; no vCPU is translating): the arena starts over. */
+-void tcg_tb_arena_reset(void)
++void tcg_tb_arena_reset(bool trim_records)
+ {
+ #ifdef _WIN32
++    if (trim_records && vta_base) {
++        /*
++         * Only after a full, exclusive flush has removed every TB from
++         * the jump caches, hash, page lists and region trees. Keep up to
++         * 16 MiB warm. Failed chunk claims can advance vta_next beyond
++         * the reservation, or leave holes in the range being returned.
++         */
++        const size_t keep = 64 * VTA_CHUNK;
++        size_t end = MIN(qatomic_read(&vta_next), vta_size);
++
++        if (end > keep &&
++            !VirtualFree(vta_base + keep, end - keep, MEM_DECOMMIT)) {
++            warn_report_once("Could not trim TCG record pages (error %lu)",
++                             (unsigned long)GetLastError());
++        }
++    }
++    /*
++     * Preserve the reservation and reset the allocator even if decommit
++     * failed. On the next allocation each thread drops its old chunk and
++     * unfinished TB before claiming a fresh offset. vta_alloc commits
++     * every claimed chunk before publishing its bounds to that thread.
++     */
+     qatomic_set(&vta_next, 0);
+     qatomic_set(&vta_gen, vta_gen + 1);
+ #endif
