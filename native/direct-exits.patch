@@ -1,0 +1,230 @@
+diff --git a/tcg/i386/tcg-target.c.inc b/tcg/i386/tcg-target.c.inc
+--- a/tcg/i386/tcg-target.c.inc
++++ b/tcg/i386/tcg-target.c.inc
+@@ -1819,11 +1819,120 @@
+     return jz;
+ }
+ 
++#if defined(VPHONE_LITE_COMPACT_TB) && !defined(VPHONE_LITE_NARROW_TB) && \
++    !defined(CONFIG_PLUGIN)
++/* Only the system A64 translator sets lite_defer_mask. Narrow records
++ * derive every displacement from a fixed-size jump. */
++#define VPHONE_LITE_HOST_DIRECT 1
++static bool lite_direct_exits;
++static void tcg_out_nopn(TCGContext *s, int n);
++
++/*
++ * A packed same-page exit has no PC store on either path. Match only
++ * a single brcond into a private label immediately followed by the
++ * numbered goto_tb and its own exit_tb. No fallthrough, flag restores,
++ * profiling increments, checked links or extra label users.
++ */
++static bool lite_direct_label(TCGContext *s, const TCGOp *set)
++{
++    TranslationBlock *tb = s->gen_tb;
++    const TCGOp *prev = QTAILQ_PREV(set, link);
++    const TCGOp *go = QTAILQ_NEXT(set, link);
++    const TCGOp *out;
++    TCGLabel *l = arg_label(set->args[0]);
++    TCGLabelUse *u = QSIMPLEQ_FIRST(&l->branches);
++
++    if (!tb->lite_page_pc || !prev ||
++        (prev->opc != INDEX_op_exit_tb && prev->opc != INDEX_op_goto_ptr) ||
++        !go || go->opc != INDEX_op_goto_tb || go->args[0] >= TB_JMP_SLOTS ||
++        !(tb->lite_defer_mask & (1u << go->args[0])) ||
++        l == s->exitreq_label || !u || QSIMPLEQ_NEXT(u, next) ||
++        u->op->opc != INDEX_op_brcond || arg_label(u->op->args[3]) != l) {
++        return false;
++    }
++    out = QTAILQ_NEXT(go, link);
++    return out && out->opc == INDEX_op_exit_tb &&
++           out->args[0] == (uintptr_t)tcg_splitwx_to_rx(tb) + go->args[0];
++}
++
++/* The packed side exits follow the final insn_start. Look only there,
++ * and only when the displacement would otherwise be unaligned. */
++static bool lite_align_direct(TCGContext *s, TCGLabel *l)
++{
++    TCGOp *op;
++
++    QTAILQ_FOREACH_REVERSE(op, &s->ops, link) {
++        if (op->opc == INDEX_op_insn_start) {
++            break;
++        }
++        if (op->opc == INDEX_op_set_label && arg_label(op->args[0]) == l) {
++            return lite_direct_label(s, op);
++        }
++    }
++    return false;
++}
++
++/*
++ * Reuse the existing forward Jcc as the atomically patched branch.
++ * Its normal label relocation points to exit_tb until linked. Unlinking
++ * restores that same target. The original branch still syncs globals,
++ * and the destination still starts with its ordinary interrupt poll.
++ * Leave gaps of 10 bytes or less to the ordinary JMP emitter so that
++ * info jit can distinguish both its 4- and 10-byte layouts by offset.
++ */
++static bool lite_try_direct(TCGContext *s, const TCGOp *go)
++{
++    const TCGOp *set = QTAILQ_PREV(go, link);
++    TCGLabel *l;
++    TCGRelocation *r;
++    unsigned slot;
++
++    if (!set || set->opc != INDEX_op_set_label || !lite_direct_label(s, set)) {
++        return false;
++    }
++    l = arg_label(set->args[0]);
++    r = QSIMPLEQ_FIRST(&l->relocs);
++    if (!l->has_value || l->u.value_ptr != tcg_splitwx_to_rx(s->code_ptr) ||
++        !r || QSIMPLEQ_NEXT(r, next) || r->type != R_386_PC32 ||
++        r->addend != -4 || r->ptr < s->code_buf + 2 ||
++        s->code_ptr - r->ptr <= 10 || !QEMU_PTR_IS_ALIGNED(r->ptr, 4) ||
++        r->ptr[-2] != 0x0f || (r->ptr[-1] & 0xf0) != 0x80 ||
++        tcg_current_code_size(s) >= TB_JMP_OFFSET_INVALID) {
++        return false;
++    }
++    slot = go->args[0];
++    s->gen_tb->jmp_insn_offset[slot] = r->ptr - s->code_buf;
++    set_jmp_reset_offset(s, slot);
++    return true;
++}
++#endif
++
+ static void tcg_out_brcond(TCGContext *s, int rexw, TCGCond cond,
+                            TCGArg arg1, TCGArg arg2, int const_arg2,
+                            TCGLabel *label, bool small)
+ {
++#ifdef VPHONE_LITE_HOST_DIRECT
++    tcg_insn_unit *cmp = s->code_ptr;
++#endif
+     int jcc = tcg_out_cmp(s, cond, arg1, arg2, const_arg2, rexw);
++
++#ifdef VPHONE_LITE_HOST_DIRECT
++    if (lite_direct_exits && !small && !label->has_value &&
++        label != s->exitreq_label && s->gen_tb->lite_defer_mask) {
++        int pad = -(uintptr_t)(s->code_ptr + 2) & 3;
++
++        if (pad && lite_align_direct(s, label)) {
++            /* Keep CMP/TEST immediately adjacent to Jcc for fusion.
++             * tcg_out_cmp emits only register/immediate instructions. */
++            size_t len = s->code_ptr - cmp;
++
++            memmove(cmp + pad, cmp, len);
++            s->code_ptr = cmp;
++            tcg_out_nopn(s, pad);
++            s->code_ptr += len;
++        }
++    }
++#endif
+     tcg_out_jxx(s, jcc, label, small);
+ }
+ 
+diff --git a/tcg/tcg.c b/tcg/tcg.c
+--- a/tcg/tcg.c
++++ b/tcg/tcg.c
+@@ -2035,6 +2035,14 @@
+ {
+     TCGContext *s = tcg_ctx;
+     size_t prologue_size;
++#ifdef VPHONE_LITE_HOST_DIRECT
++    const char *direct = getenv("VPHONE_LITE_DIRECT_EXITS");
++
++    /* Jcc has no following far stub. The full address span, including
++     * guards, must put every possible target within rel32 reach. */
++    lite_direct_exits = direct && !strcmp(direct, "1") &&
++                        tcg_code_span() <= (UINT64_C(1) << 31);
++#endif
+ 
+ #ifdef _WIN32
+     vta_init();
+@@ -7264,6 +7272,9 @@
+     size_t vts_at;
+     int i, num_insns;
+     TCGOp *op;
++#ifdef VPHONE_LITE_HOST_DIRECT
++    unsigned direct_mask = 0;
++#endif
+ 
+     if (unlikely(qemu_loglevel_mask(CPU_LOG_TB_OP)
+                  && qemu_log_in_addr_range(pc_start))) {
+@@ -7430,6 +7441,13 @@
+             tcg_out_exit_tb(s, op->args[0]);
+             break;
+         case INDEX_op_goto_tb:
++#ifdef VPHONE_LITE_HOST_DIRECT
++            if (lite_direct_exits && tb->lite_defer_mask &&
++                lite_try_direct(s, op)) {
++                direct_mask |= 1u << op->args[0];
++                break;
++            }
++#endif
+             tcg_out_goto_tb(s, op->args[0]);
+             break;
+         case INDEX_op_br:
+@@ -7516,6 +7534,18 @@
+     if (!tcg_resolve_relocs(s)) {
+         return -2;
+     }
++#ifdef VPHONE_LITE_HOST_DIRECT
++    if (unlikely(direct_mask && qemu_loglevel_mask(CPU_LOG_TB_OP) &&
++                 qemu_log_in_addr_range(pc_start))) {
++        for (unsigned n = 0; n < TB_JMP_SLOTS; n++) {
++            if (direct_mask & (1u << n)) {
++                qemu_log("lite-direct slot=%u disp=%u reset=%u\n", n,
++                         (unsigned)tb->jmp_insn_offset[n],
++                         (unsigned)tb->jmp_reset_offset[n]);
++            }
++        }
++    }
++#endif
+ 
+ #ifndef CONFIG_TCG_INTERPRETER
+     /* flush instruction cache */
+diff --git a/accel/tcg/tcg-stats.c b/accel/tcg/tcg-stats.c
+--- a/accel/tcg/tcg-stats.c
++++ b/accel/tcg/tcg-stats.c
+@@ -116,6 +116,8 @@
+ #ifdef VPHONE_LITE_COMPACT_TB
+     size_t lite_page_blocks;
+     size_t lite_packed_blocks;
++    size_t lite_direct_blocks;
++    size_t lite_direct_sites;
+ #endif
+     size_t cross_page;
+ };
+@@ -129,6 +131,23 @@
+ #ifdef VPHONE_LITE_COMPACT_TB
+     tst->lite_page_blocks += tb->lite_page_pc != 0;
+     tst->lite_packed_blocks += tb->lite_defer_mask != 0;
++#ifndef VPHONE_LITE_NARROW_TB
++    if (tb->lite_defer_mask) {
++        unsigned sites = 0;
++
++        /* Only a direct Jcc has more than 10 bytes from its rel32 to
++         * reset. Both offsets are immutable even during invalidation. */
++        for (unsigned i = 0; i < TB_JMP_SLOTS; i++) {
++            if ((tb->lite_defer_mask & (1u << i)) &&
++                tb->jmp_reset_offset[i] != TB_JMP_OFFSET_INVALID &&
++                tb->jmp_reset_offset[i] > tb->jmp_insn_offset[i] + 10) {
++                sites++;
++            }
++        }
++        tst->lite_direct_blocks += sites != 0;
++        tst->lite_direct_sites += sites;
++    }
++#endif
+ #endif
+     tst->host_size += tb->tc.size;
+     tst->target_size += tb->size;
+@@ -208,6 +227,8 @@
+         g_string_append_printf(buf, "Lite page PC        %d\n", lite_a64_page_pc);
+         g_string_append_printf(buf, "Lite page blocks    %zu\n", tst.lite_page_blocks);
+         g_string_append_printf(buf, "Lite packed blocks  %zu\n", tst.lite_packed_blocks);
++        g_string_append_printf(buf, "Lite direct blocks  %zu\n", tst.lite_direct_blocks);
++        g_string_append_printf(buf, "Lite direct sites   %zu\n", tst.lite_direct_sites);
+     }
+ #endif
+     g_string_append_printf(buf, "TB avg target size  %zu max=%zu bytes\n",

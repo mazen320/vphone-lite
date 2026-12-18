@@ -6,6 +6,27 @@ See the [longer-block experiment](LONGER.md) for conditional branch exits, alias
 
 The [block entry experiments](ENTRY.md) include an interrupt test and a user-mode fixture that checks PC-relative addresses through two live aliases.
 
+## Direct conditional exits
+
+The [direct exit experiment](../../native/direct-exits.patch) removes a jump from some taken ARM64 branches on Windows x64. In packed mode, a conditional jump can lead to a short piece of generated code whose only job once linked is to jump to the next translated block. This option retargets the conditional jump itself. An unlinked jump still points to its original fallback. The destination still checks for interrupts.
+
+This requires a private forward label reached by one conditional branch with no intervening work before the packed exit. The emitter aligns the 32-bit branch displacement for atomic replacement. It pads before the compare so the compare and conditional jump remain adjacent. Alignment and changed code layout can cost performance even if the branch falls through. Blocks with other work on the exit path retain the ordinary jump. So do builds with plugins, 192-byte records and buffers whose full address span exceeds 2 GiB. Larger buffers can need an indirect jump stub after the displacement, where the conditional instruction has a live fallthrough path.
+
+Use a 256-byte Compact developer build with its libraries available. The scripts set the switches for their child processes. The switch is off by default. Inspect `Lite direct blocks` and `Lite direct sites` in `info jit` to count resident blocks and patchable conditional instructions. These are counts of generated code and do not measure how often the CPU takes each exit.
+
+```powershell
+python -B tests/tcg/direct_exits.py $candidate
+python -B tests/tcg/direct_exits.py $narrow --narrow
+python -B tests/tcg/entry.py $candidate --direct --timings direct.csv
+foreach ($cache in 1,64,3072) {
+    python -B tests/tcg/bench.py $candidate --profile direct-exits --cache $cache --rounds 1 --samples 2
+}
+```
+
+[direct_exits.py](direct_exits.py) verifies 180 calls and 900 output words per configuration. It rewrites the five branch destinations one at a time, rewrites the caller and repeats in reverse order. A filtered trace checks relinking of every slot and emission of the four direct conditionals for both versions of the caller. The disabled, unpacked, narrow and large-buffer controls must emit none.
+
+[entry.py](entry.py) stops the running guest 64 times and verifies the program counter and register value on a ring with 36 direct branches. The optional timing run alternates order over six pairs, keeping packed mode on in both. For `mixed=0`, selector 0 always takes the branch and selector 1 always falls through. For `mixed=1`, neighboring branches take opposite directions and every pass reverses them. The two selectors start with opposite patterns. Each selector time is the median of three warm trials of 20,971,520 guards. The script checks the guest result and the direct site counts before accepting the measurements.
+
 ## Live registers across memory accesses
 
 [Four iOS boots](../phone/KEEP-TEMPS.md) showed no consistent speedup. Keep this option off for ordinary use.

@@ -17,15 +17,17 @@ import edge_guest as edge
 POSITIONS = 37
 PC = "VPHONE_LITE_PAGE_PC"
 POLL = "VPHONE_LITE_FOLD_POLL"
+DIRECT = "VPHONE_LITE_DIRECT_EXITS"
 
 
-def ring():
+def ring(*, direct=False):
     """Each linked block starts with w2 equal to its index. All code fits in 4 KiB."""
     kernel, _ = edge.images(loop=True)
     words = []
     for _ in range(POSITIONS - 1):
-        # add w2,w2,#1 / cbz w1,+8 (taken) / svc #0 (unreachable)
-        words += [0x11000442, 0x34000041, 0xD4000001]
+        # A normal terminal branch (b .) permits a direct side exit.
+        # Keep the original unreachable SVC for the other interrupt tests.
+        words += [0x11000442, 0x34000041, 0x14000000 if direct else 0xD4000001]
     # mov w2,#0 / b first
     words.extend([0x52800002, 0x14000000 | (-(len(words) + 1) & 0x3FFFFFF)])
     return kernel, struct.pack(f"<{len(words)}I", *words)
@@ -81,19 +83,28 @@ def poll_sizes(exe, fold):
     return sizes
 
 
-def branch_image(n):
+def branch_image(n, *, mixed=False):
     """20,971,520 dynamic guards per selector with the normal 40-pass driver."""
     kernel, _ = edge.images(loop=True)
     count = (1 << 19) // n
     words = [0x52800004 | count << 5]  # mov w4,#count
     # add w2,w2,#1 / cbz w1,+8 / add w2,w2,#1
-    words.extend([0x11000442, 0x34000041, 0x11000442] * n)
+    if mixed:
+        # EOR w1,w1,#1 reverses every guard's direction on the next pass.
+        # CBZ and CBNZ alternate so half the guards are taken each time.
+        if n % 2:
+            raise ValueError("Mixed guards require an even count")
+        words.append(0x52000021)
+        words.extend([0x11000442, 0x34000041, 0x11000442,
+                      0x11000442, 0x35000041, 0x11000442] * (n // 2))
+    else:
+        words.extend([0x11000442, 0x34000041, 0x11000442] * n)
     # subs w4,w4,#1 / b.ne first guard / svc #0
     words.extend([0x71000484, 0x54000001 | (-len(words) & 0x7FFFF) << 5, 0xD4000001])
     return kernel, struct.pack(f"<{len(words)}I", *words)
 
 
-def timing(q, uart):
+def timing(q, uart, *, mixed=False):
     uart.settimeout(15)
     with uart.makefile("rb") as reader:
         if reader.read(1) != b"R":
@@ -105,14 +116,15 @@ def timing(q, uart):
                 uart.sendall(bytes([selector]))
                 raw = reader.read(4)
                 elapsed = time.perf_counter() - start
-                if raw != struct.pack("<I", edge.PASSES * (1 + selector) * (1 << 19)):
+                per_pass = 3 << 18 if mixed else (1 + selector) << 19
+                if raw != struct.pack("<I", edge.PASSES * per_pass):
                     raise RuntimeError(f"Guest checksum mismatch for selector {selector}")
                 if i:
                     samples[selector].append(elapsed * 1000)
     return [round(median(s), 4) for s in samples]
 
 
-def translation_size(q, page, stride):
+def translation_size(q, page, stride, *, direct=None):
     """Read the aggregate only after timing, including the small EL1 driver."""
     report = q.cmd("human-monitor-command", **{"command-line": "info jit"})["return"]
 
@@ -129,7 +141,13 @@ def translation_size(q, page, stride):
             or bool(packed) != (mode == 2) or packed > active
             or value("TB record stride") != stride or value("TB flush count") != 0):
         raise RuntimeError("Unexpected PC mode, block counts or cache reset")
-    return [value("gen code size"), value("TB count"), active, packed]
+    sizes = [value("gen code size"), value("TB count"), active, packed]
+    if direct is not None:
+        blocks, sites = value("Lite direct blocks"), value("Lite direct sites")
+        if bool(blocks) != bool(direct) or blocks > packed or not blocks <= sites <= 5 * blocks:
+            raise RuntimeError("Unexpected conditional branch coverage")
+        sizes.extend([blocks, sites])
+    return sizes
 
 
 def compare(exe, output, packed=False, stride=256):
@@ -157,15 +175,53 @@ def compare(exe, output, packed=False, stride=256):
             print(f"Measured {len(modes)} settings with {size} guards")
 
 
+def direct_compare(exe, output):
+    """Compare the same packed exit settings with only the conditional patch site changed."""
+    with output.open("x", encoding="ascii", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(["guards", "round", "direct", "mixed", "selector0_ms", "selector1_ms",
+                         "used_bytes", "blocks", "page_blocks", "packed_blocks", "direct_blocks", "sites"])
+        for size in (32, 256, 2048):
+            for mixed in (False, True):
+                sample = branch_image(size, mixed=mixed)
+                for i in range(6):
+                    for enabled in (0, 1) if i % 2 == 0 else (1, 0):
+                        settings = {PC: "packed", POLL: "0", DIRECT: str(enabled)}
+
+                        def trial(q, uart):
+                            times = timing(q, uart, mixed=mixed)
+                            return times + translation_size(q, "packed", 256, direct=enabled)
+
+                        values = edge.with_guest(exe, sample, settings, trial, cache=64)
+                        writer.writerow([size, i + 1, enabled, int(mixed), *values])
+            print(f"Measured direct branches with {size} guards")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--timings", type=Path, help="Also save synthetic branch timings in a new CSV")
+    parser.add_argument("--direct", action="store_true",
+                        help="Check direct conditional exits in packed mode and compare them in --timings")
     parser.add_argument("--packed", action="store_true", help="Check packed exits and compare PC modes")
     parser.add_argument("--stride", type=int, choices=(192, 256), default=256,
                         help="Expected TB record size for --packed --timings")
     args = parser.parse_args()
     exe = args.candidate.resolve(strict=True)
+    if args.direct:
+        if args.stride != 256 or args.packed:
+            parser.error("Use --direct on its own with 256-byte translation records")
+        bench.check_profile(parser, exe, "direct-exits")
+        def validate(q, uart):
+            interrupt(q, uart)
+            sizes = translation_size(q, "packed", 256, direct=True)
+            if sizes[-2:] != [POSITIONS - 1] * 2:
+                raise RuntimeError("Expected a direct branch at each conditional entry")
+
+        edge.with_guest(exe, ring(direct=True), {PC: "packed", DIRECT: "1"}, validate, cache=64)
+        if args.timings:
+            direct_compare(exe, args.timings)
+        return
     normal, folded = (poll_sizes(exe, i) for i in (0, 1))
     savings = [a - b for a, b in zip(normal, folded)]
     if max(savings) != 4 or not set(savings) <= {0, 4}:

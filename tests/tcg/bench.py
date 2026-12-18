@@ -25,6 +25,7 @@ PROFILES = {"upstream": {}, "short": {"VPHONE_LONG_TB": "0"},
             "bit-test": {"VPHONE_LITE_BIT_TEST": "1"},
             "fold-poll": {"VPHONE_LITE_FOLD_POLL": "1"},
             "keep-temps": {"VPHONE_LITE_KEEP_TEMPS": "1"},
+            "direct-exits": {"VPHONE_LITE_PAGE_PC": "packed", "VPHONE_LITE_DIRECT_EXITS": "1"},
             "side4": {"VPHONE_LITE_SIDE_EXITS": "4"},
             "side5": {"VPHONE_LITE_SIDE_EXITS": "5"},
             "linked5": {"VPHONE_LONG_TB": "3", "VPHONE_LITE_SIDE_EXITS": "5",
@@ -467,7 +468,7 @@ def guest(nodes, passes, samples, stress=False):
     return image, memory, relink, indirect, flags
 
 
-def measure(exe, path, profile, checks, samples, expected, cache, diagnostics, cpus=1, *, trace_entry=None):
+def measure(exe, path, profile, checks, samples, expected, cache, diagnostics, cpus=1, *, trace_entry=None, trace_exec=False):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("VPHONE_", "QEMU_"))}
     env.update(BASE)
     env.update(PROFILES[profile])
@@ -477,7 +478,7 @@ def measure(exe, path, profile, checks, samples, expected, cache, diagnostics, c
             "-display", "none", "-monitor", "none", "-nic", "none", "-serial", "stdio",
             "-device", f"loader,file=bench.guest,addr={START:#x},cpu-num=0,force-raw=on"]
     if trace_entry is not None:
-        args += ["-d", "op", "-dfilter", f"{trace_entry:#x}..{trace_entry:#x}", "-D", "ops.log"]
+        args += ["-d", "op,exec" if trace_exec else "op", "-dfilter", f"{trace_entry:#x}..{trace_entry:#x}", "-D", "ops.log"]
     if diagnostics:
         env["VPHONE_IBC_STATS"] = "16"
         args += ["-d", "guest_errors"]

@@ -62,7 +62,7 @@ if [[ $timing == 1 ]]; then cpu_patches+=(translation-time); fi
 if [[ $fixed_tlb == 1 ]]; then cpu_patches+=(fixed-tlb); fi
 if [[ $lazy_code == 1 ]]; then cpu_patches+=(lazy-code trim-records); fi
 if [[ $edges == 1 ]]; then cpu_patches+=(edge-coverage entry-census); fi
-cpu_patches+=(page-pc fold-poll packed-pc jump-span precise-wait keep-temps)
+cpu_patches+=(page-pc fold-poll packed-pc jump-span precise-wait keep-temps direct-exits)
 apply_cpu_patches() {
     local repo=$1 patch
     shift
@@ -110,10 +110,12 @@ python -B "$lite/tests/tcg/longer.py" reference/qemu-system-aarch64.exe \
     candidate/qemu-system-aarch64.exe --rounds 2 --samples 2 --remap --frequent --linked
 python -B "$lite/tests/tcg/entry.py" candidate/qemu-system-aarch64.exe --packed
 python -B "$lite/tests/tcg/keep_temps.py" candidate/qemu-system-aarch64.exe
+python -B "$lite/tests/tcg/direct_exits.py" candidate/qemu-system-aarch64.exe
+python -B "$lite/tests/tcg/entry.py" candidate/qemu-system-aarch64.exe --direct
 for cache in 1 64 3072; do
     python -B "$lite/tests/tcg/page_pc.py" candidate/qemu-system-aarch64.exe --cache "$cache"
     python -B "$lite/tests/tcg/page_pc.py" candidate/qemu-system-aarch64.exe --cache "$cache" --packed
-    for mode in side4 side5 linked5 fold-poll keep-temps; do
+    for mode in side4 side5 linked5 fold-poll keep-temps direct-exits; do
         python -B "$lite/tests/tcg/bench.py" candidate/qemu-system-aarch64.exe \
             --cache "$cache" --profile "$mode" --rounds 1 --samples 1
     done
@@ -167,6 +169,7 @@ if [[ $narrow == 1 ]]; then
     python -B "$lite/tests/tcg/recycle.py" "$smaller" --reference "$compact"
     python -B "$lite/tests/tcg/entry.py" "$smaller" --packed
     python -B "$lite/tests/tcg/keep_temps.py" "$smaller"
+    python -B "$lite/tests/tcg/direct_exits.py" "$smaller" --narrow
     python -B "$lite/tests/tcg/longer.py" "$compact" "$smaller" \
         --rounds 2 --samples 2 --remap --frequent --linked
     if [[ $lazy_code == 1 ]]; then
