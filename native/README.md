@@ -17,7 +17,7 @@ When testing the branch patch leave `VPHONE_FLAGS` unset. Lite removes that expe
 
 ### Repeated branch coverage
 
-Set `LITE_BUILD_EDGES=1` when building to include the [optional diagnostic](../tests/phone/EDGES.md). It needs a separate launch with `VPHONE_LITE_EDGE_COVERAGE=1` to collect anonymous counters. Leave it off in timed comparisons.
+Set `LITE_BUILD_EDGES=1` when building to include the [optional diagnostic](../tests/phone/EDGES.md). For a separate diagnostic launch use `VPHONE_LITE_EDGE_COVERAGE=1` to sample repeatable single exits or `VPHONE_LITE_EDGE_COVERAGE=all` to count eligible visits by exit type. Leave both modes off in timed comparisons.
 
 ### Memory indexing
 

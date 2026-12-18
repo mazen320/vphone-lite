@@ -52,6 +52,61 @@ def parse(text):
     return row
 
 
+CENSUS_PATHS = ("taken", "fallthrough", "side", "backward", "other")
+CENSUS_FIELDS = ("flushes", "entries", *CENSUS_PATHS, "mark")
+CENSUS_LINE = re.compile(r"Lite census state=([a-z]+)" +
+                          "".join(fr" {k}=([0-9]{{1,20}})" for k in CENSUS_FIELDS) + r"(?:\r?\n)?")
+
+
+def validate_census(row):
+    state = row.get("state")
+    if (state not in ("disabled", "running", "busy", "baseline", "flushed", "empty", "count", "invalid")
+            or any(type(row.get(k)) is not int or not 0 <= row[k] < 1 << 64 for k in CENSUS_FIELDS)
+            or row["flushes"] >= 1 << 32):
+        raise ValueError("Invalid census counters")
+    if (row["entries"] != sum(row[k] for k in CENSUS_PATHS)
+            or (state == "count") != bool(row["entries"])
+            or (state in ("disabled", "running", "busy") and (row["flushes"] or row["mark"]))
+            or (state == "baseline" and row["mark"] != 1)
+            or (state in ("flushed", "count") and row["mark"] < 2)):
+        raise ValueError("Inconsistent census window")
+
+
+def parse_census(text):
+    match = CENSUS_LINE.fullmatch(text) if isinstance(text, str) else None
+    if not match:
+        raise ValueError("Missing or malformed info lite-census response")
+    row = dict(zip(CENSUS_FIELDS, map(int, match.groups()[1:])), state=match[1])
+    validate_census(row)
+    return row
+
+
+def census_cycles(marks):
+    """One row per complete interval. Only numeric aggregate data leave the private report."""
+    out = []
+    for i, row in enumerate(marks):
+        validate_census(row)
+        if (set(row) != {*CENSUS_FIELDS, "state", "session"} or not isinstance(row["session"], str)
+                or not re.fullmatch("[0-9a-f]{32}", row["session"])
+                or row["state"] not in ("baseline", "flushed", "count")
+                or row["session"] != marks[0]["session"] or row["mark"] != marks[0]["mark"] + i):
+            raise ValueError("Expected consecutive marks from the same phone")
+        if not i:
+            continue
+        if row["state"] == "flushed":
+            if row["flushes"] <= marks[i-1]["flushes"]:
+                raise ValueError("Unexpected flush mark")
+            out.append(dict(trial=i, excluded="cache flush"))
+            continue
+        if row["flushes"] != marks[i-1]["flushes"]:
+            raise ValueError("Cache changed between consecutive census marks")
+        n = row["entries"]
+        forward = row["taken"] + row["fallthrough"] + row["side"]
+        out.append(dict(trial=i, entries=n, **{k: row[k] for k in CENSUS_PATHS},
+                        forward_pct=round(100 * forward / n, 4)))
+    return out
+
+
 def _status(q, running):
     status = q.cmd("query-status")["return"]
     expected = "running" if running else "paused"
@@ -59,25 +114,27 @@ def _status(q, running):
         raise RuntimeError(f"Expected a {expected} test phone")
 
 
-def _edges(q):
-    return q.cmd("human-monitor-command", **{"command-line": "info lite-edges"})["return"]
-
-
-def mark(q):
+def mark(q, *, census=False):
     """Only a paused read advances the probe. Resume before parsing its reply."""
+    command = "info lite-census" if census else "info lite-edges"
+    decode = parse_census if census else parse
+
+    def read():
+        return q.cmd("human-monitor-command", **{"command-line": command})["return"]
+
     _status(q, True)
-    if parse(_edges(q))["state"] != "running":
-        raise RuntimeError("Expected a running VPHONE_LITE_EDGE_COVERAGE=1 probe")
+    if decode(read())["state"] != "running":
+        raise RuntimeError("The selected edge probe is not running")
     _status(q, True)
     try:
         q.cmd("stop")
         _status(q, False)
-        text = _edges(q)
+        text = read()
     finally:
         q.cmd("cont")
     _status(q, True)
-    row = parse(text)
-    if row["state"] not in ("baseline", "flushed", "train", "score") or not row["mark"]:
+    row = decode(text)
+    if row["state"] not in ("baseline", "flushed", "train", "score", "count") or not row["mark"]:
         raise RuntimeError(f"Edge mark unavailable ({row['state']})")
     return row
 
@@ -95,10 +152,10 @@ def capture(vm, checkout):
         q.f.close()
 
 
-def session_mark(vm, state, q):
+def session_mark(vm, state, q, *, census=False):
     if measure.session(vm) != state:
         raise RuntimeError("Test phone session changed")
-    row = mark(q)
+    row = mark(q, census=census)
     if measure.session(vm) != state:
         raise RuntimeError("Test phone session changed")
     # Keep the session tag only in the private local files for matching marks.
@@ -145,6 +202,8 @@ def cycles(doc):
     if any(r["content_s"] is None or r[action] is None for r in rows):
         raise ValueError("A relaunch or first action failed. Inspect the private report.")
     marks = [doc["edge_start"]] + [r["edge_end"] for r in rows]
+    if doc.get("census") is True:
+        return dict(app=app, cycles=len(rows), census=True, results=census_cycles(marks))
     results = []
     for i in range(2, len(marks)):
         window = marks[i-2:i+1]

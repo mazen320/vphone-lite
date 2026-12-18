@@ -23,9 +23,10 @@ USER = 0x42000000
 COUNT = 1 << 18
 PASSES = 40
 SWITCH = "VPHONE_LITE_EDGE_COVERAGE"
+CENSUS = ("entries", "taken", "fallthrough", "side", "backward", "other")
 
 
-def images():
+def images(loop=False):
     """EL1 handles only startup and a local UART handshake between windows."""
     image = bytearray()
 
@@ -77,6 +78,13 @@ def images():
     root[33] = USER | 0x741  # EL0 access
     image.extend(struct.pack("<2048Q", *root))
 
+    if loop:
+        # Three passes, two backward edges then fall through. The next CBZ
+        # can use a side exit when long translations are enabled.
+        # mov w4,#3 / subs w4,w4,#1 / b.ne -4 / cbz w1,+8 / add w2,w2,#1 / svc #0
+        return image, struct.pack("<6I", 0x52800064, 0x71000484, 0x54FFFFE1,
+                                  0x34000041, 0x11000442, 0xD4000001)
+
     # Each guard starts its own block on both paths. Its two same-page
     # exits rejoin at the next guard. Only the fallthrough increments w2.
     # cbz w1,+12 / add w2,w2,#1 / b +8 / b +4
@@ -107,24 +115,43 @@ class Monitor:
             raise RuntimeError(f"QMP closed during {name}")
 
 
-def exercise(q, uart):
+def exercise(q, uart, census=False, loop=False):
     uart.settimeout(60)
     with uart.makefile("rb") as reader:
         if reader.read(1) != b"R":
             raise RuntimeError("Missing guest handshake")
-        base = edges.mark(q)
-        if base["state"] != "baseline" or base["rows"]:
+        options = {"census": True} if census else {}
+        base = edges.mark(q, **options)
+        nonempty = any(base[k] for k in CENSUS) if census else base["rows"]
+        if base["state"] != "baseline" or base["mark"] != 1 or nonempty:
             raise RuntimeError(f"Expected no EL0 blocks at startup: {base}")
         forward = None
         for mark, selector in enumerate((0, 0, 1, 1), 2):
             uart.sendall(bytes([selector]))
-            if reader.read(4) != struct.pack("<I", selector * PASSES * COUNT):
+            if reader.read(4) != struct.pack("<I", selector * PASSES * (1 if loop else COUNT)):
                 raise RuntimeError("Guest branch checksum mismatch")
-            row = edges.mark(q)
+            row = edges.mark(q, **options)
+            if row["mark"] != mark or row["flushes"] != base["flushes"]:
+                raise RuntimeError(f"Skipped mark or cache flush at mark {mark}: {row}")
+            if census:
+                # Both CBZ destinations stay on the same page even for the
+                # last guard on each page. Each unconditional rejoin and the
+                # final SVC contribute one other exit. EL1 is excluded.
+                guards = COUNT * PASSES
+                expected = ((2 * COUNT + 1) * PASSES, guards if not selector else 0,
+                            guards if selector else 0, 0, 0, guards + PASSES)
+                if loop:
+                    side = 0 if selector else PASSES
+                    expected = (4 * PASSES + side, 0, PASSES, side, 2 * PASSES, PASSES)
+                if row["state"] != "count" or tuple(row[k] for k in CENSUS) != expected:
+                    raise RuntimeError(f"Unexpected census at mark {mark}: {row}, expected {expected}")
+                print(f"mark {mark}  selector {selector}  entries {row['entries']}  "
+                      f"taken {row['taken']}  fallthrough {row['fallthrough']}  "
+                      f"side {row['side']}  backward {row['backward']}  other {row['other']}")
+                continue
             if mark == 2:
                 forward = row["forward"]
             if (row["state"] != ("train" if mark == 2 else "score")
-                    or row["mark"] != mark or row["flushes"] != base["flushes"]
                     or row["top"] != PASSES or row["entries"] != PASSES * row["active"]
                     or not forward or row["forward"] != forward
                     or row["trained"] * PASSES != forward
@@ -138,16 +165,26 @@ def exercise(q, uart):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("candidate", type=Path)
+    p.add_argument("--census", action="store_true", help="check every EL0 block and exit count")
     opts = p.parse_args()
     exe = opts.candidate.resolve(strict=True)
     with exe.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as binary:
         if binary.find(SWITCH.encode() + b"\0") < 0:
             p.error(f"Executable lacks {SWITCH}")
+        if opts.census and binary.find(b"lite-census\0") < 0:
+            p.error("Executable lacks info lite-census")
+    run(exe, opts.census, False)
+    if opts.census:
+        run(exe, True, True)
+
+
+def run(exe, census, loop):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("VPHONE_", "QEMU_"))}
     env.update(bench.BASE)
-    env.update({SWITCH: "1", "VPHONE_LONG_TB": "0"})  # one terminal conditional per guard
+    # Keep one terminal conditional per guard in both probe modes.
+    env.update({SWITCH: "all" if census else "1", "VPHONE_LONG_TB": "3" if loop else "0"})
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as server:
-        for name, data in zip(("kernel.bin", "guards.bin"), images()):
+        for name, data in zip(("kernel.bin", "guards.bin"), images(loop)):
             (Path(tmp) / name).write_bytes(data)
         # Private loopback UART. No emulated NIC, disk, firmware or guest OS.
         server.bind(("127.0.0.1", 0))
@@ -167,7 +204,7 @@ def main():
             try:
                 q = Monitor(child)
                 with server.accept()[0] as uart:
-                    exercise(q, uart)
+                    exercise(q, uart, census, loop)
                 q.cmd("quit")
                 if child.wait(timeout=10):
                     raise RuntimeError("QEMU shutdown failed")

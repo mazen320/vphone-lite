@@ -34,6 +34,8 @@ A Ryzen 9 9950X3D with 64 GB RAM, RTX 3080 and a 144 Hz monitor ran an iPhone 16
 
 ### Orbit
 
+The [Windows runner](Orbit/README.md#replay-a-round-from-windows) now automates these taps. See the [separate CPU profiling runs](../phone/EDGES.md#does-the-same-pattern-appear-during-a-game) for five more rounds on a 4 GiB guest.
+
 For each active trial the host tapped to start and switched lanes 510 ms after each crossing where the next gold lane changed. Each tap lasted 90 ms. The on-screen score confirmed all 20 gates in each active round. Two earlier checks using a fixed 60 Hz build scored 10/20 hands-off and 20/20 with timed taps. The following active rounds used the same switchable build and the same boot, in order.
 
 | Requested | Guest callback Hz | Guest p95 | Host calls in 24 s | Host p95 gap | Longest gap | Host gaps ≥50 ms |

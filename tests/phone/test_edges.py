@@ -91,7 +91,38 @@ def ready(reply):
     return monitor(RUN, line(state="running"), RUN, {}, PAUSE, reply, {}, RUN)
 
 
+CENSUS = ("Lite census state=count flushes=1 entries=101 taken=7 fallthrough=12 "
+          "side=37 backward=5 other=40 mark=2\r\n")
+CENSUS_RUN = ("Lite census state=running flushes=0 entries=0 taken=0 fallthrough=0 "
+              "side=0 backward=0 other=0 mark=0\n")
+
+
 class ProbeTests(unittest.TestCase):
+    def test_census_protocol_requires_balanced_counts(self):
+        q = monitor(RUN, CENSUS_RUN, RUN, {}, PAUSE, CENSUS, {}, RUN)
+        row = edges.mark(q, census=True)
+        self.assertEqual(row["entries"], 101)
+        self.assertEqual(row["other"], 40)
+        self.assertEqual(q.cmd.call_args_list.count(call(
+            "human-monitor-command", **{"command-line": "info lite-census"})), 2)
+        for bad in (CENSUS.replace("101", "100"), CENSUS.replace("mark=2", "mark=1"),
+                    CENSUS.replace("count", "running"), CENSUS_RUN + CENSUS, line(**BASE)):
+            with self.assertRaises(ValueError):
+                edges.parse_census(bad)
+
+    def test_census_reduction_rejects_stale_or_mixed_session(self):
+        first = private(dict(edges.parse_census(CENSUS_RUN), state="baseline", flushes=1, mark=1))
+        row = private(edges.parse_census(CENSUS))
+        second = dict(row, mark=3)
+        out = edges.census_cycles([first, row, second])
+        self.assertEqual(out[0]["forward_pct"], round(5600 / 101, 4))
+        self.assertNotIn("session", json.dumps(out))
+        for stale in (row, dict(second, session="b"*32), dict(second, mark=4), dict(second, flushes=2)):
+            with self.assertRaises(ValueError):
+                edges.census_cycles([first, row, stale])
+        new = dict(first, state="flushed", flushes=2, mark=3)
+        self.assertEqual(edges.census_cycles([first, row, new])[-1]["excluded"], "cache flush")
+
     def test_no_stop_when_not_running_probe_missing_or_state_changes(self):
         for q in (monitor(PAUSE), monitor(RUN, "unknown command"), monitor(RUN, line(state="disabled")),
                   monitor(RUN, line(state="busy")), monitor(RUN, line(state="running"), PAUSE)):

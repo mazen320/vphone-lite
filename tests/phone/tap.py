@@ -331,11 +331,15 @@ def main():
                    help="Measure Windows CPU time and Vulkan calls. Requires the test layer.")
     p.add_argument("--traffic", action="store_true",
                    help="Profile translated instructions in a separate Lite run. Requires --phases.")
-    p.add_argument("--edges", action="store_true",
+    profiling = p.add_mutually_exclusive_group()
+    profiling.add_argument("--census", action="store_true",
+                           help="Count user-mode block visits on a dedicated census build.")
+    profiling.add_argument("--edges", action="store_true",
                    help="Profile full relaunch cycles. Briefly pauses a dedicated developer phone.")
     args = p.parse_args()
-    if args.edges and (args.traffic or args.translations or len(args.order) < 2 or set(args.order) != {"0"}):
-        p.error("--edges requires at least two original-placement runs without other profilers")
+    record_paths = args.edges or args.census
+    if record_paths and (args.traffic or args.translations or len(args.order) < 2 or set(args.order) != {"0"}):
+        p.error("Path profiling requires at least two original-placement runs without other profilers")
     if args.traffic and set(args.order) != {"0"}:
         p.error("--traffic requires original placement (--order 000...)")
     if args.traffic and (not args.phases or args.translations):
@@ -398,11 +402,11 @@ def main():
         response = "button_confirmed_s" if args.button else "scroll_confirmed_s"
         if warmup[response] is None:
             raise RuntimeError("Calibration failed. Check icon location and app state.")
-        if args.edges:
+        if record_paths:
             import edges
             # Each interval covers a full cycle including resetting Home,
             # terminating the app, opening it and checking the first action.
-            edge_start = edges.session_mark(args.vm, state, q)
+            edge_start = edges.session_mark(args.vm, state, q, census=args.census)
         for arm in args.order:
             with trial_placement(int(state["Pid"]), arm, q):
                 home = reset(rpc, sample, args.app)
@@ -410,14 +414,15 @@ def main():
                         or bench.changed_fraction(reference, home) > 0.04):
                     raise RuntimeError("Home Screen changed before icon tap")
                 result = attempt(home)
-            if args.edges:
-                result["edge_end"] = edges.session_mark(args.vm, state, q)
+            if record_paths:
+                result["edge_end"] = edges.session_mark(args.vm, state, q, census=args.census)
             rows.append(dict(mode=MODES[arm], **result))
             print({k: v for k, v in rows[-1].items() if k not in ("phases", "edge_end")}, flush=True)
             doc = dict(app=args.app, order=args.order, settle=args.settle, translations=args.translations,
                        warmup=warmup, rows=rows, summary=summary(rows, response))
-            if args.edges:
+            if record_paths:
                 doc["edge_start"] = edge_start
+                doc["census"] = args.census
             if args.traffic:
                 doc["traffic_hz"] = traffic.HZ
             args.out.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")

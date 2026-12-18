@@ -66,6 +66,7 @@ jobs:
       - name: Check local game hosting, timing and scoring
         run: |
           python -B tests/games/test_webgame.py -v
+          python -B tests/games/Orbit/test_play.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test tests/games/test_webgame.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

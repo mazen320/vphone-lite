@@ -59,7 +59,7 @@ cpu_patches=(precise-flags tlb-index compact-tb dispatch-cache bit-test longer-b
 if [[ $timing == 1 ]]; then cpu_patches+=(translation-time); fi
 if [[ $fixed_tlb == 1 ]]; then cpu_patches+=(fixed-tlb); fi
 if [[ $lazy_code == 1 ]]; then cpu_patches+=(lazy-code); fi
-if [[ $edges == 1 ]]; then cpu_patches+=(edge-coverage); fi
+if [[ $edges == 1 ]]; then cpu_patches+=(edge-coverage entry-census); fi
 apply_cpu_patches() {
     local repo=$1 patch
     shift
@@ -109,6 +109,7 @@ for cache in 1 64 3072; do
 done
 if [[ $edges == 1 ]]; then
     python -B "$lite/tests/tcg/edge_guest.py" candidate/qemu-system-aarch64.exe
+    python -B "$lite/tests/tcg/edge_guest.py" candidate/qemu-system-aarch64.exe --census
 fi
 if [[ $fixed_tlb == 1 ]]; then
     for control in off table; do
