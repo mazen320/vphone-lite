@@ -26,6 +26,8 @@ The thresholds for stalls, repetitions and test duration are engineering targets
 - Validate the smaller guest and the [compact x64 translation records](native/README.md#compact-translation-records) independently. The [page reclamation study](tests/phone/RECLAIM.md) found lower average memory use. Repeat it on 16 GB PCs and measure stalls during cache clears. Look for guest app eviction, extra translation cache clears and extra paging. Keep a fallback to the original engine. Test ordinary Windows use alongside the phone.
 - Existing [screen-change timings](tests/phone/README.md) are a proxy. Confirm real icon taps, recognizable app content and the first successful input before claiming the launch target. Vulkan calls measure submission pacing. Validate displayed frames separately on representative PCs.
 
+The [192-byte record experiment](tests/phone/NARROW.md) saved 187 MiB of working set on average across four iOS boots. Check the long scrolling pauses and repeat under normal use on a physical 16 GB machine before changing defaults.
+
 ## 2. Reduce CPU work on the launch path
 
 In [120 measured launches across four boots](tests/phone/APPS.md), using the 96 MiB cache group cut time to recognizable content by a median 19.6% on one Ryzen. Nine of 20 Notes menu responses on that group were unconfirmed in the original comparison. After correcting a popover alignment issue the [separate Notes follow-up](tests/phone/APPS.md#follow-up-on-the-notes-misses) confirmed all 20 attempts across both groups. Keep placement optional. Changing the guest from eight to four application CPUs showed no consistent win. The [combined branch key](tests/tcg/packed/README.md) also failed to produce a consistent speedup.
