@@ -58,13 +58,20 @@ CENSUS_LINE = re.compile(r"Lite census state=([a-z]+)" +
                           "".join(fr" {k}=([0-9]{{1,20}})" for k in CENSUS_FIELDS) + r"(?:\r?\n)?")
 
 
-def validate_census(row):
+SHORT_PATHS = ("taken32", "pass32", "taken64", "pass64", "other")
+SHORT_FIELDS = ("flushes", "entries", *SHORT_PATHS, "mark")
+SHORT_LINE = re.compile(r"Lite short state=([a-z]+)" +
+                        "".join(fr" {k}=([0-9]{{1,20}})" for k in SHORT_FIELDS) + r"(?:\r?\n)?")
+
+
+def validate_census(row, *, short=False):
+    fields, paths = (SHORT_FIELDS, SHORT_PATHS) if short else (CENSUS_FIELDS, CENSUS_PATHS)
     state = row.get("state")
     if (state not in ("disabled", "running", "busy", "baseline", "flushed", "empty", "count", "invalid")
-            or any(type(row.get(k)) is not int or not 0 <= row[k] < 1 << 64 for k in CENSUS_FIELDS)
+            or any(type(row.get(k)) is not int or not 0 <= row[k] < 1 << 64 for k in fields)
             or row["flushes"] >= 1 << 32):
         raise ValueError("Invalid census counters")
-    if (row["entries"] != sum(row[k] for k in CENSUS_PATHS)
+    if (row["entries"] != sum(row[k] for k in paths)
             or (state == "count") != bool(row["entries"])
             or (state in ("disabled", "running", "busy") and (row["flushes"] or row["mark"]))
             or (state == "baseline" and row["mark"] != 1)
@@ -81,12 +88,22 @@ def parse_census(text):
     return row
 
 
-def census_cycles(marks):
+def parse_short(text):
+    match = SHORT_LINE.fullmatch(text) if isinstance(text, str) else None
+    if not match:
+        raise ValueError("Missing or malformed short guard report")
+    row = dict(zip(SHORT_FIELDS, map(int, match.groups()[1:])), state=match[1])
+    validate_census(row, short=True)
+    return row
+
+
+def census_cycles(marks, *, short=False):
     """One row per complete interval. Only numeric aggregate data leave the private report."""
     out = []
+    fields = SHORT_FIELDS if short else CENSUS_FIELDS
     for i, row in enumerate(marks):
-        validate_census(row)
-        if (set(row) != {*CENSUS_FIELDS, "state", "session"} or not isinstance(row["session"], str)
+        validate_census(row, short=short)
+        if (set(row) != {*fields, "state", "session"} or not isinstance(row["session"], str)
                 or not re.fullmatch("[0-9a-f]{32}", row["session"])
                 or row["state"] not in ("baseline", "flushed", "count")
                 or row["session"] != marks[0]["session"] or row["mark"] != marks[0]["mark"] + i):
@@ -101,6 +118,10 @@ def census_cycles(marks):
         if row["flushes"] != marks[i-1]["flushes"]:
             raise ValueError("Cache changed between consecutive census marks")
         n = row["entries"]
+        if short:
+            out.append(dict(trial=i, entries=n, **{k: row[k] for k in SHORT_PATHS},
+                            eligible_pct=round(100 * (n - row["other"]) / n, 5)))
+            continue
         forward = row["taken"] + row["fallthrough"] + row["side"]
         out.append(dict(trial=i, entries=n, **{k: row[k] for k in CENSUS_PATHS},
                         forward_pct=round(100 * forward / n, 4)))
@@ -117,7 +138,7 @@ def _status(q, running):
 def mark(q, *, census=False):
     """Only a paused read advances the probe. Resume before parsing its reply."""
     command = "info lite-census" if census else "info lite-edges"
-    decode = parse_census if census else parse
+    decode = parse_short if census == "short" else parse_census if census else parse
 
     def read():
         return q.cmd("human-monitor-command", **{"command-line": command})["return"]
@@ -202,6 +223,8 @@ def cycles(doc):
     if any(r["content_s"] is None or r[action] is None for r in rows):
         raise ValueError("A relaunch or first action failed. Inspect the private report.")
     marks = [doc["edge_start"]] + [r["edge_end"] for r in rows]
+    if doc.get("census") == "short":
+        return dict(app=app, cycles=len(rows), census="short", results=census_cycles(marks, short=True))
     if doc.get("census") is True:
         return dict(app=app, cycles=len(rows), census=True, results=census_cycles(marks))
     results = []

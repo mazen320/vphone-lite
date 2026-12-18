@@ -1,0 +1,198 @@
+diff --git a/system/cpus.c b/system/cpus.c
+--- a/system/cpus.c
++++ b/system/cpus.c
+@@ -459,11 +459,182 @@
+     process_queued_cpu_work(cpu);
+ }
+ 
++#if defined(_WIN64) && defined(__x86_64__)
++/*
++ * Opt-in idle-wait diagnostic. The named mapping is output only.
++ * Every row has one writer, the vCPU returning with the BQL held.
++ * A kick is an observation just before broadcast, not proof that
++ * this particular broadcast woke the waiter.
++ */
++enum {
++    LITE_WAKE_CPUS = 64,
++    LITE_WAKE_RECORDS = 32768,
++};
++
++typedef struct LiteWakeRecord {
++    uint64_t serial;
++    uint64_t start;
++    uint64_t kick;
++    uint64_t returned;
++} LiteWakeRecord;
++
++typedef struct LiteWakeRow {
++    uint64_t total;
++    uint8_t padding[56];
++    LiteWakeRecord record[LITE_WAKE_RECORDS];
++} LiteWakeRow;
++
++typedef struct LiteWakeMap {
++    uint32_t magic;
++    uint32_t version;
++    uint32_t pid;
++    uint32_t slots;
++    uint64_t frequency;
++    uint8_t padding[40];
++    LiteWakeRow cpu[LITE_WAKE_CPUS];
++} LiteWakeMap;
++
++/* Only pending is shared between the waiter and concurrent kickers.
++ * Zero means idle, a negative epoch means armed and a positive value
++ * is the first successful kick's QPC sample for this wait. */
++typedef struct LiteWakeState {
++    int64_t pending;
++    int64_t epoch;
++    uint64_t total;
++    uint8_t padding[40];
++} LiteWakeState;
++
++static LiteWakeState lite_wake_state[LITE_WAKE_CPUS] QEMU_ALIGNED(64);
++static LiteWakeMap *lite_wake;
++
++static void __attribute__((constructor)) lite_wake_init(void)
++{
++    const char *enable = getenv("VPHONE_LITE_WAKE_TIME");
++    LiteWakeMap *map;
++    LARGE_INTEGER freq;
++    HANDLE handle;
++    DWORD pid;
++    char name[64];
++
++    QEMU_BUILD_BUG_ON(sizeof(LiteWakeState) != 64);
++    QEMU_BUILD_BUG_ON(sizeof(LiteWakeRecord) != 32);
++    QEMU_BUILD_BUG_ON(offsetof(LiteWakeRow, record) != 64);
++    QEMU_BUILD_BUG_ON(sizeof(LiteWakeRow) != 64 + 32 * LITE_WAKE_RECORDS);
++    QEMU_BUILD_BUG_ON(offsetof(LiteWakeMap, cpu) != 64);
++
++    if (!enable || strcmp(enable, "1") ||
++        !QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0) {
++        return;
++    }
++    pid = GetCurrentProcessId();
++    snprintf(name, sizeof(name), "Local\\VPhoneLiteWake-%lu", pid);
++    SetLastError(ERROR_SUCCESS);
++    handle = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE,
++                                0, sizeof(*map), name);
++    if (!handle) {
++        return;
++    }
++    if (GetLastError() == ERROR_ALREADY_EXISTS) {
++        CloseHandle(handle);
++        return;
++    }
++    map = MapViewOfFile(handle, FILE_MAP_WRITE, 0, 0, sizeof(*map));
++    if (!map) {
++        CloseHandle(handle);
++        return;
++    }
++    /* A fresh pagefile mapping starts at zero. Keep both the handle
++     * and the view for the process lifetime. Publish magic last. */
++    map->version = 1;
++    map->pid = pid;
++    map->slots = LITE_WAKE_CPUS;
++    map->frequency = freq.QuadPart;
++    qatomic_store_release(&map->magic, 0x31574c56u); /* "VLW1" */
++    lite_wake = map;
++}
++
++static int64_t lite_wake_begin(unsigned index)
++{
++    LiteWakeState *state = &lite_wake_state[index];
++    LARGE_INTEGER start;
++
++    if (state->epoch == INT64_MAX ||
++        !QueryPerformanceCounter(&start) || start.QuadPart <= 0) {
++        return 0;
++    }
++    /* Never reuse an epoch, even if an end timestamp fails. Two
++     * adjacent waits may observe identical counter values. */
++    state->epoch++;
++    qatomic_store_release(&state->pending, -state->epoch);
++    return start.QuadPart;
++}
++
++static void lite_wake_kick(unsigned index)
++{
++    LiteWakeState *state;
++    LARGE_INTEGER kick;
++    int64_t pending;
++
++    if (index >= LITE_WAKE_CPUS) {
++        return;
++    }
++    state = &lite_wake_state[index];
++    pending = qatomic_load_acquire(&state->pending);
++    if (pending < 0 && QueryPerformanceCounter(&kick) && kick.QuadPart > 0) {
++        /* A delayed kicker must not claim a later wait or overwrite
++         * another kicker's sample. Never retry on an epoch change. */
++        qatomic_cmpxchg(&state->pending, pending, kick.QuadPart);
++    }
++}
++
++static void lite_wake_return(unsigned index, int64_t start)
++{
++    LiteWakeState *state = &lite_wake_state[index];
++    LiteWakeRow *row = &lite_wake->cpu[index];
++    LiteWakeRecord *record;
++    LARGE_INTEGER end;
++    int64_t kick = qatomic_xchg(&state->pending, 0);
++    uint64_t serial;
++
++    if (!QueryPerformanceCounter(&end) || end.QuadPart < start) {
++        return;
++    }
++    if (kick < start || kick > end.QuadPart) {
++        kick = 0;
++    }
++    serial = ++state->total;
++    record = &row->record[(serial - 1) % LITE_WAKE_RECORDS];
++
++    /* Readers check the expected serial around each copy. Invalidate
++     * before reuse, then publish the record before the completed count. */
++    qatomic_set(&record->serial, 0);
++    smp_wmb();
++    qatomic_set(&record->start, start);
++    qatomic_set(&record->kick, kick);
++    qatomic_set(&record->returned, end.QuadPart);
++    qatomic_store_release(&record->serial, serial);
++    qatomic_store_release(&row->total, serial);
++}
++#endif
++
+ void qemu_process_cpu_events(CPUState *cpu)
+ {
+     qatomic_set(&cpu->exit_request, false);
+     while (cpu_thread_is_idle(cpu)) {
++#if defined(_WIN64) && defined(__x86_64__)
++        unsigned index = cpu->cpu_index;
++        int64_t start = 0;
++
++        if (unlikely(lite_wake) && index < LITE_WAKE_CPUS) {
++            start = lite_wake_begin(index);
++        }
++#endif
+         qemu_cond_wait(cpu->halt_cond, &bql);
++#if defined(_WIN64) && defined(__x86_64__)
++        if (unlikely(start)) {
++            lite_wake_return(index, start);
++        }
++#endif
+     }
+ 
+     qemu_process_cpu_events_common(cpu);
+@@ -487,6 +658,11 @@
+ 
+ void qemu_cpu_kick(CPUState *cpu)
+ {
++#if defined(_WIN64) && defined(__x86_64__)
++    if (unlikely(lite_wake)) {
++        lite_wake_kick(cpu->cpu_index);
++    }
++#endif
+     qemu_cond_broadcast(cpu->halt_cond);
+     if (cpus_accel->kick_vcpu_thread) {
+         cpus_accel->kick_vcpu_thread(cpu);

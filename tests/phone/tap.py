@@ -342,6 +342,8 @@ def main():
     profiling = p.add_mutually_exclusive_group()
     profiling.add_argument("--census", action="store_true",
                            help="Count user-mode block visits on a dedicated census build.")
+    profiling.add_argument("--short-guards", action="store_const", dest="census", const="short",
+                           help="Count one-instruction arithmetic skips on a developer build.")
     profiling.add_argument("--edges", action="store_true",
                    help="Profile full relaunch cycles. Briefly pauses a dedicated developer phone.")
     args = p.parse_args()

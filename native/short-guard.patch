@@ -1,0 +1,161 @@
+diff --git a/accel/tcg/tb-jmp-cache.h b/accel/tcg/tb-jmp-cache.h
+--- a/accel/tcg/tb-jmp-cache.h
++++ b/accel/tcg/tb-jmp-cache.h
+@@ -148,6 +148,16 @@
+ };
+ #ifdef VPHONE_LITE_COMPACT_TB
+ extern uint64_t *(*lite_census_counts)(CPUState *cpu);
++extern bool lite_short_census;
++
++/* Mutually exclusive short-guard mode uses the same five counters.
++ * Width refers to the CBZ/CBNZ source, not the guarded arithmetic. */
++enum {
++    LITE_SHORT_TAKEN32 = LITE_TAKEN,
++    LITE_SHORT_PASS32 = LITE_FALLTHROUGH,
++    LITE_SHORT_TAKEN64 = LITE_SIDE,
++    LITE_SHORT_PASS64 = LITE_BACKWARD,
++};
+ 
+ /* Anonymous counters beyond the optional dispatch table. No guest data,
+  * translation pointers or link state. Same offset on every CPU, including
+diff --git a/accel/tcg/monitor.c b/accel/tcg/monitor.c
+--- a/accel/tcg/monitor.c
++++ b/accel/tcg/monitor.c
+@@ -48,6 +48,7 @@
+ /* Initialized once before TCG starts its workers. */
+ LiteEdges *lite_edges;
+ uint64_t *(*lite_census_counts)(CPUState *cpu);
++bool lite_short_census;
+ 
+ /* A paused snapshot is the sole reader and all vCPU writers must have
+  * acknowledged the stop. Holding the BQL prevents a concurrent resume. */
+@@ -251,6 +252,19 @@
+ 
+ #ifdef VPHONE_LITE_COMPACT_TB
+     state = lite_census_snapshot(&r);
++    if (lite_short_census) {
++        g_string_append_printf(buf, "Lite short state=%s flushes=%u"
++                               " entries=%" PRIu64 " taken32=%" PRIu64
++                               " pass32=%" PRIu64 " taken64=%" PRIu64
++                               " pass64=%" PRIu64 " other=%" PRIu64
++                               " mark=%" PRIu64 "\n",
++                               state, r.flushes, r.count[LITE_VISITS],
++                               r.count[LITE_SHORT_TAKEN32],
++                               r.count[LITE_SHORT_PASS32],
++                               r.count[LITE_SHORT_TAKEN64],
++                               r.count[LITE_SHORT_PASS64], r.other, r.mark);
++        return human_readable_text_from_str(buf);
++    }
+ #endif
+     g_string_append_printf(buf, "Lite census state=%s flushes=%u"
+                            " entries=%" PRIu64 " taken=%" PRIu64
+diff --git a/target/arm/tcg/translate.h b/target/arm/tcg/translate.h
+--- a/target/arm/tcg/translate.h
++++ b/target/arm/tcg/translate.h
+@@ -42,6 +42,12 @@
+     bool lite_slot_overflow;
+     bool lite_retry_three;
+     bool lite_census;
++#ifdef VPHONE_LITE_RETRY_LINKS
++    uint8_t lite_short_side; /* One-based deferred edge in this translation. */
++    bool lite_short_sf;
++    bool lite_short_add;
++    bool lite_short_done;
++#endif
+     uint16_t lite_edge_row; /* One-based, zero for ordinary translations. */
+     /* vphone-linux VPHONE_FLAGS: the last compare, for conditions after it. */
+     enum { VPHONE_CC_NONE, VPHONE_CC_SUB, VPHONE_CC_LOGIC } vphone_cc;
+diff --git a/target/arm/tcg/translate-a64.c b/target/arm/tcg/translate-a64.c
+--- a/target/arm/tcg/translate-a64.c
++++ b/target/arm/tcg/translate-a64.c
+@@ -128,6 +128,9 @@
+         lite_edges = g_new0(LiteEdges, 1);
+     } else if (coverage && !strcmp(coverage, "all")) {
+         lite_census_counts = lite_a64_census;
++    } else if (coverage && !strcmp(coverage, "short")) {
++        lite_short_census = true;
++        lite_census_counts = lite_a64_census;
+     }
+ 
+     /* Only the exact LONG_TB=3, SIDE_EXITS=5 combination selects five. */
+@@ -2688,7 +2691,8 @@
+ static void gen_cond_goto_tb(DisasContext *s, int n, int64_t diff, bool side)
+ {
+ #ifdef VPHONE_LITE_RETRY_LINKS
+-    if (s->lite_census && use_goto_tb(s, s->pc_curr + diff)) {
++    if (s->lite_census && !lite_short_census &&
++        use_goto_tb(s, s->pc_curr + diff)) {
+         if (side) {
+             lite_census_inc(LITE_SIDE);
+         } else if (n == 0) {
+@@ -2718,6 +2722,14 @@
+     for (int i = 0; i < s->vphone_nside; i++) {
+         set_disas_label(s, s->vphone_side[i].l);
+         s->pc_curr = s->vphone_side[i].pc_curr;
++#ifdef VPHONE_LITE_RETRY_LINKS
++        /* Only the matching deferred edge skips the arithmetic. Count
++         * before selecting a direct slot or the ordinary fallback. */
++        if (s->lite_short_done && s->lite_short_side == i + 1) {
++            lite_census_inc(s->lite_short_sf ? LITE_SHORT_TAKEN64
++                                             : LITE_SHORT_TAKEN32);
++        }
++#endif
+         if (s->vphone_side[i].lite_cmp.lhs) {
+             lite_restore_cc(s->vphone_side[i].lite_cmp);
+         }
+@@ -2805,6 +2817,16 @@
+                         tcg_cmp, 0, match.label);
+     if (vphone_side_exit_ok(s, a->imm)) {
+         vphone_side_exit(s, match, a->imm);
++#ifdef VPHONE_LITE_RETRY_LINKS
++        /* Track only real deferred CBZ/CBNZ edges. A new guard may
++         * replace an unmatched one until the first pair is confirmed. */
++        if (s->lite_census && lite_short_census && !s->lite_short_done &&
++            a->imm == 8 && a->rt != 31 &&
++            translator_is_same_page(&s->base, s->pc_curr + 8)) {
++            s->lite_short_side = s->vphone_nside;
++            s->lite_short_sf = a->sf;
++        }
++#endif
+         return true;
+     }
+     gen_cond_goto_tb(s, 0, 4, false);
+@@ -6021,6 +6043,16 @@
+     TCGv_i64 tcg_rd = rd_sp ? cpu_reg_sp(s, a->rd) : cpu_reg(s, a->rd);
+     TCGv_i64 tcg_imm = tcg_constant_i64(a->imm);
+ 
++#ifdef VPHONE_LITE_RETRY_LINKS
++    /* Use the normal ADD_i/SUB_i decoder, including shifted immediates.
++     * Never probe the instruction stream ahead of the translator. */
++    if (s->lite_short_side && !s->lite_short_done &&
++        (fn == tcg_gen_add_i64 || fn == tcg_gen_sub_i64) &&
++        a->rn != 31 && a->rd != 31 &&
++        s->pc_curr == s->vphone_side[s->lite_short_side - 1].pc_curr + 4) {
++        s->lite_short_add = true;
++    }
++#endif
+     if (fn == gen_sub64_CC || fn == gen_sub32_CC) {
+         vphone_cc_set(s, VPHONE_CC_SUB, a->sf, tcg_rn, tcg_imm);
+         if (a->rd == 31) { /* CMP immediate, Rn == 31 means SP. */
+@@ -13816,6 +13848,21 @@
+     s->insn = insn;
+     s->base.pc_next = pc + 4;
+ 
++#ifdef VPHONE_LITE_RETRY_LINKS
++    /* Require the +8 target to be fetched naturally in this same TB.
++     * Ending translation at the ADD/SUB leaves both counters untouched.
++     * Only fall-through reaches this increment. Earlier faults and exits
++     * are in the census remainder. A later guard cannot count again. */
++    if (unlikely(s->lite_short_add)) {
++        s->lite_short_add = false;
++        if (pc == s->vphone_side[s->lite_short_side - 1].pc_curr + 8) {
++            s->lite_short_done = true;
++            lite_census_inc(s->lite_short_sf ? LITE_SHORT_PASS64
++                                             : LITE_SHORT_PASS32);
++        }
++    }
++#endif
++
+     s->fp_access_checked = 0;
+     s->sve_access_checked = 0;
+ 

@@ -107,6 +107,21 @@ class Boundary(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "version 4"):
                 b.timing(None, 1, 51, .34, True, .16, capture={})
 
+    def test_completed_wakes_follow_the_observed_gap(self):
+        # QPC runs at 10 MHz, relative input windows are in microseconds.
+        start = 12000000
+        def event(cpu, at_us):
+            end = start + at_us * 10
+            return cpu, end - 1200, end - 1000, end
+        records = [event(0, 600000), event(1, 720000), event(0, 809999), event(1, 810000)]
+        row = b.wake_windows(records, start, 10000000, 2, 800000, 700000, 110000)
+        self.assertEqual(row["prior_wake_waits"], 1)
+        self.assertEqual(row["return_wake_waits"], 3)
+        self.assertEqual(row["worst_wake_waits"], 2)
+        self.assertEqual(row["worst_wake_busiest_us"], 100)
+        self.assertEqual(row["worst_wake_total_us"], 200)
+        self.assertEqual(row["return_wake_busiest_us"], 200)
+
     def test_translation_windows_use_complete_reads_and_separate_sep(self):
         begin = 250
         # A read touching an endpoint (720 ms or 780 ms) is not wholly outside.

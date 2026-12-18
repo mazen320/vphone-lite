@@ -98,6 +98,32 @@ CENSUS_RUN = ("Lite census state=running flushes=0 entries=0 taken=0 fallthrough
 
 
 class ProbeTests(unittest.TestCase):
+    def test_short_guards_are_separate_from_regular_census(self):
+        running = ("Lite short state=running flushes=0 entries=0 taken32=0 pass32=0 "
+                   "taken64=0 pass64=0 other=0 mark=0\n")
+        counted = ("Lite short state=count flushes=1 entries=1000 taken32=4 pass32=3 "
+                   "taken64=2 pass64=1 other=990 mark=2\r\n")
+        q = monitor(RUN, running, RUN, {}, PAUSE, counted, {}, RUN)
+        mark = private(edges.mark(q, census="short"))
+        start = dict(private(edges.parse_short(running)), state="baseline", flushes=1, mark=1)
+
+        def trial(row):
+            return dict(mode="original", edge_end=row, content_s=2, scroll_confirmed_s=3)
+
+        doc = dict(app="settings", order="00", census="short", edge_start=start,
+                   rows=[trial(mark), trial(dict(mark, mark=3))])
+        report = edges.cycles(doc)
+        self.assertEqual(report["results"][0], dict(trial=1, entries=1000, taken32=4, pass32=3,
+                                                     taken64=2, pass64=1, other=990, eligible_pct=1.0))
+        self.assertNotIn("session", json.dumps(report))
+        for bad in (counted.replace("other=990", "other=989"), CENSUS, counted + counted):
+            with self.assertRaises(ValueError):
+                edges.parse_short(bad)
+        with self.assertRaises(ValueError):
+            edges.parse_census(counted)
+        with self.assertRaises(ValueError):
+            edges.cycles(dict(doc, census=True))
+
     def test_census_protocol_requires_balanced_counts(self):
         q = monitor(RUN, CENSUS_RUN, RUN, {}, PAUSE, CENSUS, {}, RUN)
         row = edges.mark(q, census=True)

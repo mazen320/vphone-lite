@@ -162,10 +162,49 @@ def exercise(q, uart, census=False, loop=False):
                   f"predicted {row['predicted']}  hits {row['hits']}")
 
 
+def short_guards(exe):
+    """Count cases in EL0 without changing the semantics of either path."""
+    kernel, _ = images(loop=True)
+    cbz, cbnz, add, sub = 0x34000041, 0xB5000041, 0x11000442, 0xD1000442
+    svc = 0xD4000001
+    # Selector in w1, accumulator in w2. The final SVC is the +8 target.
+    # One pass visits another block if the side exit skips the arithmetic.
+    def test(words, expected):
+        def check(q, uart):
+            uart.settimeout(30)
+            with uart.makefile("rb") as reader:
+                if reader.read(1) != b"R" or edges.mark(q, census="short")["state"] != "baseline":
+                    raise RuntimeError("Missing short guard baseline")
+                for selector, (delta, bucket, hits, visits) in enumerate(expected):
+                    uart.sendall(bytes([selector]))
+                    if reader.read(4) != struct.pack("<I", (delta * PASSES) & 0xffffffff):
+                        raise RuntimeError("Short guard checksum mismatch")
+                    row = edges.mark(q, census="short")
+                    counts = {k: hits * PASSES if k == bucket else 0 for k in edges.SHORT_PATHS[:-1]}
+                    counts["other"] = visits * PASSES - sum(counts.values())
+                    if (row["state"] != "count" or row["mark"] != selector + 2 or
+                            any(row[k] != v for k, v in counts.items())):
+                        raise RuntimeError(f"Short guard totals {row}, expected {counts}")
+
+        payload = struct.pack(f"<{len(words)}I", *words)
+        with_guest(exe, (kernel, payload), {SWITCH: "short", "VPHONE_LONG_TB": "3"}, check, cache=64)
+
+    test([cbz, add, svc], [(0, "taken32", 1, 2), (1, "pass32", 1, 1)])
+    test([cbnz, sub, svc], [(-1, "pass64", 1, 1), (0, "taken64", 1, 2)])
+    # ADDS updates flags, so its guard does not qualify.
+    test([cbz, 0x31000442, svc], [(0, None, 0, 2), (1, None, 0, 1)])
+    # On selector 1 both guards run inside the original translation. Only
+    # the first contributes. On selector 0 the second starts a new block.
+    test([cbz, add, cbz, add, svc], [(0, "taken32", 2, 3), (2, "pass32", 1, 1)])
+    print("Verified short guard widths, taken and untaken paths, exclusions and multiple guards")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("candidate", type=Path)
-    p.add_argument("--census", action="store_true", help="check every EL0 block and exit count")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--census", action="store_true", help="check every EL0 block and exit count")
+    mode.add_argument("--short-guards", action="store_true", help="check arithmetic skip counts")
     opts = p.parse_args()
     exe = opts.candidate.resolve(strict=True)
     with exe.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as binary:
@@ -173,6 +212,9 @@ def main():
             p.error(f"Executable lacks {SWITCH}")
         if opts.census and binary.find(b"lite-census\0") < 0:
             p.error("Executable lacks info lite-census")
+    if opts.short_guards:
+        short_guards(exe)
+        return
     run(exe, opts.census, False)
     if opts.census:
         run(exe, True, True)

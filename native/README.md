@@ -24,7 +24,7 @@ When testing the branch patch leave `VPHONE_FLAGS` unset. Lite removes that expe
 
 ### Repeated branch coverage
 
-Set `LITE_BUILD_EDGES=1` when building to include the [optional diagnostic](../tests/phone/EDGES.md). For a separate diagnostic launch use `VPHONE_LITE_EDGE_COVERAGE=1` to sample repeatable single exits or `VPHONE_LITE_EDGE_COVERAGE=all` to count eligible visits by exit type. Leave both modes off in timed comparisons.
+Set `LITE_BUILD_EDGES=1` when building to include the [optional diagnostic](../tests/phone/EDGES.md). For a separate diagnostic launch use `VPHONE_LITE_EDGE_COVERAGE=1` to sample repeatable single exits or `VPHONE_LITE_EDGE_COVERAGE=all` to count eligible visits by exit type. Use `VPHONE_LITE_EDGE_COVERAGE=short` for [one-instruction arithmetic skips](../tests/phone/EDGES.md#counting-short-guards). Keep all three modes off in timed comparisons.
 
 ### Memory indexing
 
@@ -37,6 +37,8 @@ Run [the ARM memory checks](../tests/tcg/inline.py) with both `--control off` an
 The pinned [TLB bounds](https://github.com/atomsprout/qemu-vphone/blob/43f3f0a90adfe98c60248b378664a4117ceb8d24/accel/tcg/tlb-bounds.h) cap the number of entries at 2^(32 − page bits). With a 32-byte entry and a 16 KiB page, the original shifted address selects input bits 14 through 31 at most. A rotate by 9 wraps low address bits above the largest possible mask. The upper guest address still participates in the tag check. Tests include virtual addresses separated by 4 GiB. There was no consistent overall timing benefit, so this path is absent from launcher controls.
 
 ### Code buffer memory
+
+Use `LITE_BUILD_WAKE_TIME=1` and runtime `VPHONE_LITE_WAKE_TIME=1` for the optional [idle CPU wake timer](../tests/frames/WAKES.md). The native smoke test runs `arena.py --wakes` with the two emulator paths. The probe leaves the wait and broadcast operations in place.
 
 Use `LITE_BUILD_TRANSLATION_TIME=1` to build the optional [per-CPU translation timer](../tests/phone/README.md#measuring-translation-during-an-app-launch). It requires a second switch at runtime, `VPHONE_LITE_TRANSLATION_TIME=1`. Use `python -B tests/tcg/arena.py <reference> <candidate> --translations` for a guest code generation smoke test.
 

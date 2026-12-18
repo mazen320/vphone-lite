@@ -10,6 +10,8 @@ narrow=${LITE_BUILD_NARROW:-0}
 [[ $narrow == 0 || $narrow == 1 ]] || { echo 'Expected LITE_BUILD_NARROW=0 or 1' >&2; exit 1; }
 edges=${LITE_BUILD_EDGES:-0}
 [[ $edges == 0 || $edges == 1 ]] || { echo 'Expected LITE_BUILD_EDGES=0 or 1' >&2; exit 1; }
+wake_time=${LITE_BUILD_WAKE_TIME:-0}
+[[ $wake_time == 0 || $wake_time == 1 ]] || { echo 'Expected LITE_BUILD_WAKE_TIME=0 or 1' >&2; exit 1; }
 timing=${LITE_BUILD_TRANSLATION_TIME:-0}
 [[ $timing == 0 || $timing == 1 ]] || { echo 'Expected LITE_BUILD_TRANSLATION_TIME=0 or 1' >&2; exit 1; }
 lazy_code=${LITE_BUILD_LAZY_CODE:-0}
@@ -63,6 +65,8 @@ if [[ $fixed_tlb == 1 ]]; then cpu_patches+=(fixed-tlb); fi
 if [[ $lazy_code == 1 ]]; then cpu_patches+=(lazy-code trim-records); fi
 if [[ $edges == 1 ]]; then cpu_patches+=(edge-coverage entry-census); fi
 cpu_patches+=(page-pc fold-poll packed-pc jump-span precise-wait keep-temps direct-exits)
+if [[ $wake_time == 1 ]]; then cpu_patches+=(wake-time); fi
+if [[ $edges == 1 ]]; then cpu_patches+=(short-guard); fi
 apply_cpu_patches() {
     local repo=$1 patch
     shift
@@ -95,6 +99,9 @@ fi
 build_one candidate
 python -B "$lite/tests/tcg/jump_span.py" candidate/qemu-system-aarch64.exe
 arena_args=()
+if [[ $wake_time == 1 ]]; then
+    arena_args+=(--wakes)
+fi
 if [[ $timing == 1 ]]; then
     arena_args+=(--translations)
 fi
@@ -127,6 +134,7 @@ done
 if [[ $edges == 1 ]]; then
     python -B "$lite/tests/tcg/edge_guest.py" candidate/qemu-system-aarch64.exe
     python -B "$lite/tests/tcg/edge_guest.py" candidate/qemu-system-aarch64.exe --census
+    python -B "$lite/tests/tcg/edge_guest.py" candidate/qemu-system-aarch64.exe --short-guards
 fi
 if [[ $fixed_tlb == 1 ]]; then
     for control in off table; do

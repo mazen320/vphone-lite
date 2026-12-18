@@ -17,6 +17,7 @@ import presents
 import stages
 import translation
 import traffic
+import wakes
 from phases import Probe
 from tap import Pattern
 
@@ -131,6 +132,20 @@ def translation_windows(samples, begin, frequency, reference, gap, length):
     return row
 
 
+def wake_windows(events, begin, frequency, n, reference, gap, length):
+    """Measure completed waits in two fixed windows and the observed presentation gap."""
+    def ticks(us):
+        return begin + (us * frequency + 999999) // 1000000
+
+    row = {}
+    for name, start, stop in (("prior", reference - 200000, reference - 80000),
+                              ("return", reference - 80000, reference + 40000),
+                              ("worst", gap, gap + length)):
+        stats = wakes.summarize(events, ticks(start), ticks(stop), frequency, n)
+        row.update({name + "_wake_" + k: v for k, v in stats.items()})
+    return row
+
+
 def crossing(times, at):
     i = bisect_right(times, at)
     if not (0 < i < len(times)):
@@ -154,7 +169,7 @@ def window_activity(moves, begin, reference):
 
 
 def timing(q, pid, slot, leg, with_stages, delay=0, probe=None, capture=None, speed=False,
-           stores=False, irq=False, translations=False, execution=None):
+           stores=False, irq=False, translations=False, execution=None, wake_probe=None):
     moves = activity.Moves(q, probe) if probe is not None else None
     counters = TranslationMoves(moves, probe) if translations else None
     if with_stages:
@@ -166,11 +181,16 @@ def timing(q, pid, slot, leg, with_stages, delay=0, probe=None, capture=None, sp
     frequency, pi = presents.header(presents.snapshot(pid))
     if moves is not None and moves.frequency != frequency:
         raise ValueError("Unexpected activity clock")
+    if wake_probe is not None:
+        # The SEP is last. Read the application CPUs only.
+        first = wakes.snapshot(wake_probe, len(probe.threads) - 1)
     with execution.during_trial() if execution is not None else nullcontext():
         begin = presents.ticks()
         row = motion(counters or moves or q, slot, leg=leg, delay=delay, speed=speed)
         end = presents.ticks()
     data = presents.snapshot(pid)
+    if wake_probe is not None:
+        events = wakes.read(wake_probe, first)
     if with_stages:
         trace = stages.summarize(stages.snapshot(pid, si), si, begin, end, data, pi, 500)
         if capture is not None:
@@ -211,6 +231,9 @@ def timing(q, pid, slot, leg, with_stages, delay=0, probe=None, capture=None, sp
     if execution is not None:
         row.update(execution.windows(begin, frequency, nominal,
                                      row["queue_start_us"], row["queue_worst_us"]))
+    if wake_probe is not None:
+        row.update(wake_windows(events, begin, frequency, len(first), nominal,
+                                row["queue_start_us"], row["queue_worst_us"]))
     if counters is not None:
         if len(counters.samples) != row["sent"]:
             raise ValueError("Incomplete translation samples")
@@ -303,6 +326,11 @@ def run(args):
             name = (Path(folder).resolve() / "sample.ppm").as_posix()
             def sample():
                 return bench.screen_sample(q, name)
+            wake_probe = None
+            if args.wakes:
+                wake_probe = probe.enter_context(wakes.mapping(pid, probe.frequency))
+                if not any(wakes.snapshot(wake_probe, len(probe.threads) - 1)):
+                    raise RuntimeError("No application CPU waits since boot. Check the wake probe.")
             writer = None
             slots = SPEEDS if args.speed else DISTANCES if args.distance else TURNS
             sweeps = DELAYS if args.delay else [(slot, 0) for slot in slots]
@@ -319,7 +347,7 @@ def run(args):
                     row = shift(reference, motion(q, slot, sample, leg=leg, delay=delay, speed=args.speed))
                 else:
                     row = timing(q, pid, slot, leg, args.stages, delay, probe, capture, args.speed,
-                                 args.stores, args.irq, args.translations, execution)
+                                 args.stores, args.irq, args.translations, execution, wake_probe)
                 if args.delay:
                     row = dict(lead_ms=round(1000 * delay), **row)
                 values = dict(trial=i, position=pos, turn_ms=round(1000 * (slot + lead) / HZ), **row)
@@ -353,6 +381,8 @@ if __name__ == "__main__":
     parser.add_argument("--activity", action="store_true", help="Measure app CPU cycles and move acknowledgements around the nominal return")
     parser.add_argument("--execution", action="store_true",
                         help="Sample the packaged Lite CPU threads during the swipe (adds overhead)")
+    parser.add_argument("--wakes", action="store_true",
+                        help="Measure idle CPU wake delays with the developer probe")
     parser.add_argument("--translations", action="store_true",
                         help="Add completed translation and TLB barrier times to --activity")
     parser.add_argument("--stores", action="store_true", help="Include the optional graphics MMIO timing probe")
@@ -372,9 +402,9 @@ if __name__ == "__main__":
         if args.hold or args.fifo.exists() or args.fifo.suffix.lower() != ".jsonl":
             parser.error("Use --fifo with a timed sweep and a new .jsonl file")
         args.stages = True
-    if args.execution and (args.stages or args.translations):
+    if args.execution and (args.stages or args.translations or args.wakes):
         parser.error("Use --execution on the packaged Lite engine without developer probes")
-    if args.translations or args.execution:
+    if args.translations or args.execution or args.wakes:
         args.activity = True
     if args.activity and args.hold:
         parser.error("--activity requires a timed sweep without --hold")

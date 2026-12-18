@@ -6,6 +6,8 @@ The [direct comparison](tests/phone/WINDOWS.md) tested the original upstream Win
 
 [Preview 6 testing](tests/frames/BOUNDARY.md) covers a smaller phone on the same PC and 120 short drag trials across the release and developer engines. Automatic now pauses when the final memory readings fall below the estimate. We checked that decision with simulated readings. A physical 16 GB PC remains untested.
 
+After a low-memory warning, the current source also keeps **Recheck and launch** paused if Windows cannot refresh either reading. [Memory policy tests](tests/ChecksTest.cs) simulate partial readings, lost readings and recovery with both limits at 9,728 MiB for the smaller profile. [Launcher checks](tests/Smoke.cs) verify the warning shown when both readings are missing. This change came after Preview 6.
+
 The [Orbit comparison](tests/games/Orbit/WINDOWS.md) checks the Preview 6 and upstream runtimes with the same timed inputs across four boots. It includes warm-ups and the longest pauses at the start and end of each measured round.
 
 ## Latest developer comparisons
@@ -14,6 +16,7 @@ The [4 GiB developer comparison with upstream](tests/phone/HEAD-TO-HEAD.md) foun
 
 - [Direct conditional branches](tests/phone/DIRECT-EXITS.md) reduced median launch time by 7.0% in a four-boot developer comparison. Long gaps at the top of Settings rose from 23 to 27.
 - [One hardware thread per core](tests/phone/SMT.md) cut median launch time by 0.8% across three apps. Both configurations recorded 25 long gaps at the top of Settings.
+- [CPU wake delays](tests/frames/WAKES.md) accounted for at most 1.94 ms per application CPU in completed waits during six pauses of 68–84 ms.
 - [CPU sampling during long swipes](tests/frames/EXECUTION.md) covers 36 gestures. The busiest virtual CPU accounted for 28.3% of sampled cycles on long returns from the top, compared with 22.1% on a shorter matched return.
 - [CPU waits during a scroll pause](tests/frames/BARRIERS.md) accounted for at most 0.73 ms per application CPU in completed TLB barriers around four gaps of 61–80 ms.
 - [Keeping registers live across memory accesses](tests/phone/KEEP-TEMPS.md) took 2.25% longer at the median across 36 launches. The first boot won every comparison, whichever setting it used.

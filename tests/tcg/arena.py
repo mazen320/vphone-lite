@@ -1,5 +1,6 @@
 """Compare actual Windows commits for the same count of distinct translated blocks."""
 import argparse
+from contextlib import contextmanager, nullcontext
 import ctypes as c
 import json
 import os
@@ -31,7 +32,7 @@ def program(count=COUNT):
             + struct.pack("<II", 0x11000400, 0x17fffffd) * (count - 1))
 
 
-def jit_info(child):
+def jit_info(child, *, stop=False):
     # Finish capability negotiation before sending another command. Pipelining
     # here can lose input when the Windows monitor changes protocol state.
     watchdog = threading.Timer(30, child.kill)
@@ -39,9 +40,11 @@ def jit_info(child):
     try:
         if "QMP" not in json.loads(child.stdout.readline()):
             raise RuntimeError("Missing QMP greeting")
-        for i, cmd in enumerate([{"execute": "qmp_capabilities"},
-                                 {"execute": "human-monitor-command",
-                                  "arguments": {"command-line": "info jit"}}]):
+        commands = [{"execute": "qmp_capabilities"}]
+        if stop:
+            commands.append({"execute": "stop"})
+        commands.append({"execute": "human-monitor-command", "arguments": {"command-line": "info jit"}})
+        for i, cmd in enumerate(commands):
             child.stdin.write(json.dumps(dict(cmd, id=i)).encode() + b"\n")
             child.stdin.flush()
             while True:
@@ -52,13 +55,13 @@ def jit_info(child):
                 raise RuntimeError(f"QMP query failed: {reply}")
         # communicate() closes stdin. Keep the pipe open until QEMU consumes
         # quit so a Windows pipe disconnect cannot discard the last command.
-        child.stdin.write(b'{"execute":"quit","id":2}\n')
+        child.stdin.write(json.dumps(dict(execute="quit", id=len(commands))).encode() + b"\n")
         child.stdin.flush()
         for line in child.stdout:
             closing = json.loads(line)
             if "event" in closing:
                 continue
-            if closing.get("id") != 2 or "return" not in closing:
+            if closing.get("id") != len(commands) or "return" not in closing:
                 raise RuntimeError(f"QMP shutdown failed: {closing}")
             break
         # QEMU may exit before sending the quit response. The caller checks
@@ -88,11 +91,33 @@ def check_translations(pid, count, cpus):
     print(f"CPU 0 generated {calls} blocks in {ticks / freq.value:.6f} seconds")
 
 
-def run(exe, cache, *, allocator=None, cpus=1, count=COUNT, records=True, timing=False):
+@contextmanager
+def check_wakes(pid, cpus):
+    """Keep the ring mapped across QMP stop and process exit."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "frames"))
+    try:
+        import wakes
+    finally:
+        sys.path.pop(0)
+    freq = c.c_int64()
+    if not c.windll.kernel32.QueryPerformanceFrequency(c.byref(freq)):
+        raise RuntimeError("Missing Windows performance clock")
+    with wakes.mapping(pid, freq.value) as view:
+        first = wakes.snapshot(view, cpus)
+        yield
+        events = wakes.read(view, first)
+    if not any(cpu == 0 and start <= kick <= end for cpu, start, kick, end in events):
+        raise RuntimeError("No valid wake on the CPU running the WFI loop")
+    print("Verified wake after ARM checksum", len(events), "completed waits")
+
+
+def run(exe, cache, *, allocator=None, cpus=1, count=COUNT, records=True, timing=False, wake=False):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("VPHONE_", "QEMU_"))}
     env.update(BASE, VPHONE_TB_ARENA="1" if records else "0")
     if timing:
         env["VPHONE_LITE_TRANSLATION_TIME"] = "1"
+    if wake:
+        env["VPHONE_LITE_WAKE_TIME"] = "1"
     if allocator is not None:
         env["VPHONE_LITE_LAZY_CODE"] = {"eager": "0", "lazy": "1", "trim": "trim"}[allocator]
     with tempfile.TemporaryDirectory() as directory:
@@ -123,7 +148,8 @@ def run(exe, cache, *, allocator=None, cpus=1, count=COUNT, records=True, timing
                     code = code_totals(cache, reservations(child.pid, code=True))
                 if timing:
                     check_translations(child.pid, count, cpus)
-                info, err = jit_info(child)
+                with check_wakes(child.pid, cpus) if wake else nullcontext():
+                    info, err = jit_info(child, stop=wake)
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -145,13 +171,15 @@ def main():
     p.add_argument("reference", type=Path)
     p.add_argument("candidate", type=Path)
     p.add_argument("--narrow", action="store_true", help="Compare 256-byte and 192-byte developer builds")
+    p.add_argument("--wakes", action="store_true", help="Check the candidate's idle CPU wake probe")
     p.add_argument("--translations", action="store_true", help="Check candidate timing with four vCPUs")
     p.add_argument("--cache", choices=[256, 3072], default=256, type=int)
     args = p.parse_args()
     if os.name != "nt" or c.sizeof(c.c_void_p) != 8:
         p.error("This test requires Windows x64 and a 64-bit Python.")
-    if args.translations:
-        run(args.candidate.resolve(strict=True), 64, cpus=4, count=4096, timing=True)
+    if args.translations or args.wakes:
+        run(args.candidate.resolve(strict=True), 64, cpus=4, count=4096,
+            timing=args.translations, wake=args.wakes)
     rows = []
     old, new = (256, 192) if args.narrow else (320, 256)
     for label, path, stride in [("reference", args.reference, old), ("candidate", args.candidate, new)]:
