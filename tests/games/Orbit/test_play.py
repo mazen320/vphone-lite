@@ -1,12 +1,24 @@
+import io
 import re
 from pathlib import Path
 import unittest
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 import play
 
 
 class OrbitTests(unittest.TestCase):
+    def test_window_flags_are_checked_before_connecting(self):
+        args = ["play.py", "--vm", "phone", "--checkout", "source", "--out", "run.json"]
+        for extra in (["--window"], ["--frames", "--window", "fast", "--census"]):
+            with self.subTest(extra=extra), patch("sys.argv", args + extra), \
+                    patch("sys.stderr", new_callable=io.StringIO) as error, patch.object(play, "run") as run:
+                with self.assertRaises(SystemExit) as stop:
+                    play.main()
+                self.assertEqual(stop.exception.code, 2)
+                self.assertIn("Use --window with --frames", error.getvalue())
+                run.assert_not_called()
+
     def test_deadlines_match_the_game_and_do_not_drift(self):
         source = Path(__file__).with_name("OrbitLogic.h").read_text()
         sequence = re.search(r"sequence\[GateCount\] = \{([^}]+)\}", source)[1]

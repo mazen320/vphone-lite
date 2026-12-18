@@ -65,6 +65,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/frames/test_stores.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tests/frames/test_window_changes.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/frames/test_wakes.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/frames/test_boundary.py -v
@@ -90,6 +92,9 @@ jobs:
             throw 'Unexpected Vulkan-Headers revision'
           }
           .\tests\frames\build.ps1
+      - name: Compile the optional game window diagnostic
+        shell: pwsh
+        run: .\tests\frames\build-window.ps1
       - name: Check upstream runtime on a clean machine
         if: github.event_name != 'pull_request'
         shell: powershell

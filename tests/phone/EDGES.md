@@ -107,3 +107,15 @@ For each eligible block visit we count at most the first matching guard. The fou
 Build with `LITE_BUILD_EDGES=1` and set `VPHONE_LITE_EDGE_COVERAGE=short` and `VPHONE_LONG_TB=3` at launch. The [standalone test](../tcg/edge_guest.py) with `--short-guards` checks both paths of both branch widths, an excluded flag-setting add and a block with two guards. It checks the arithmetic result as well as visit counts.
 
 On a dedicated phone, follow the [Home Screen tap procedure](README.md#home-screen-tap-test) with `--short-guards --order 000`. Use `python -B tests/phone/edges.py --cycles <private-report.json>` after each app. The test briefly pauses the phone outside the measured actions. Each count covers a complete cycle including returning Home, termination, launch, first action and background user-mode work. A translation cache clear excludes the affected interval. Keep these diagnostic runs separate from speed measurements.
+
+### Nine relaunch cycles
+
+**Fewer than one in a million eligible block visits matched.** In [nine full cycles](results/short-guards.csv) we saw 7,836 matching comparisons in 16,644,637,661 visits, or 0.47 per million. The branch skipped the arithmetic on 6,791 of those visits. Every match compared a 32-bit register. Even a large speedup on this exact instruction pattern is unlikely to move overall launch time enough to justify a special translation. We left the generated path unchanged outside the diagnostic.
+
+| App | Cycles | Block visits | Arithmetic skipped | Arithmetic executed | Matches per million visits |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Settings | 3 | 5,694,909,336 | 3,079 | 464 | 0.62 |
+| Calendar | 3 | 5,827,100,149 | 1,923 | 316 | 0.38 |
+| Notes | 3 | 5,122,628,176 | 1,789 | 265 | 0.40 |
+
+18 December 2026 · One instrumented boot on the [4 GiB developer setup](HEAD-TO-HEAD.md#repeat-the-comparison), 2 GiB code cache, version 3 renderer markers, wake timing off. All nine actions responded. No measured interval crossed a cache clear. Use `--phases --short-guards --order 000 --settle 0` on the three tap commands in that procedure. The local executable SHA-256 was `7fa57cbda793090e58e6f5bfb69db2607f81665fb52b7ba7c3c2327d7839175c`. Visit counts do not measure elapsed time or the frequency of all conditional branches.

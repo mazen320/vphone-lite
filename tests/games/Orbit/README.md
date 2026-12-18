@@ -43,4 +43,5 @@ Read the score on screen before starting the next round. Expect 10/20 hands-off 
 
 - Add `--toggle-rate` to tap the rate control before the round. Check its label. This toggles the current selection, so the next invocation can start in either mode.
 - Add `--frames` if the [Vulkan timing layer](../../frames/README.md) is active. It counts presentation calls in 24 host seconds from the first tap, including a separate leading and trailing interval. Submitted calls can repeat content.
+- Add `--window` or `--window fast` alongside `--frames` for [window change counts](WINDOW.md). Only use a dedicated visible phone. The optional probe samples the game area in memory and outputs counts and times.
 - Add `--census` only in a [developer census run](../../phone/EDGES.md). This briefly pauses the guest before and after the 24-second interval. The probe changes execution cost. Keep those runs out of speed comparisons.

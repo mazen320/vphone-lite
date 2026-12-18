@@ -16,6 +16,7 @@ The [4 GiB developer comparison with upstream](tests/phone/HEAD-TO-HEAD.md) foun
 
 - [Direct conditional branches](tests/phone/DIRECT-EXITS.md) reduced median launch time by 7.0% in a four-boot developer comparison. Long gaps at the top of Settings rose from 23 to 27.
 - [One hardware thread per core](tests/phone/SMT.md) cut median launch time by 0.8% across three apps. Both configurations recorded 25 long gaps at the top of Settings.
+- The [Orbit window test](tests/games/Orbit/WINDOW.md) observed 119.0 changes/s on Lite Preview 6 and 103.2 upstream at the 120 Hz setting. CPU load varied. Both missed frame deadlines.
 - [CPU wake delays](tests/frames/WAKES.md) accounted for at most 1.94 ms per application CPU in completed waits during six pauses of 68–84 ms.
 - [CPU sampling during long swipes](tests/frames/EXECUTION.md) covers 36 gestures. The busiest virtual CPU accounted for 28.3% of sampled cycles on long returns from the top, compared with 22.1% on a shorter matched return.
 - [CPU waits during a scroll pause](tests/frames/BARRIERS.md) accounted for at most 0.73 ms per application CPU in completed TLB barriers around four gaps of 61–80 ms.
@@ -30,7 +31,7 @@ The [4 GiB developer comparison with upstream](tests/phone/HEAD-TO-HEAD.md) foun
 - [Same-page jumps on iOS](tests/phone/PAGE-PC.md) compares two ARM64 translation changes across eight boots, 120 launches and 32 scrolling trials.
 - [CPU activity when scrolling](tests/frames/RETURN.md) compares long and short drags that reach the same finger position at the same time.
 - [Register traffic](tests/phone/TRAFFIC.md) samples translated code during three parts of a launch.
-- [Branch counts](tests/phone/EDGES.md) compare sampled predictions with counts of all eligible user-mode visits during app relaunches.
+- [Branch counts](tests/phone/EDGES.md) compare sampled predictions with counts of all eligible user-mode visits during app relaunches. A [follow-up on short branches](tests/phone/EDGES.md#nine-relaunch-cycles) counts how often they skip a single arithmetic operation.
 - [Longer translations](tests/tcg/LONGER.md) covers two optional limits on ARM64 forward branches. The [iOS tests](tests/phone/EXITS.md) include a failed boot and a long stall.
 
 - [App launches with direct bit branches](tests/phone/BITS.md) covers Settings, Calendar and Notes with the same translator build and one switch varied.

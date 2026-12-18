@@ -1,5 +1,6 @@
 """Run a timed Orbit round on a dedicated, unlocked test phone. Verify the final HUD visually."""
 import argparse
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import socket
@@ -11,6 +12,12 @@ try:
     import edges
     import measure
     import presents
+finally:
+    sys.path.pop(0)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "frames"))
+try:
+    import window_changes
 finally:
     sys.path.pop(0)
 
@@ -76,12 +83,21 @@ def run(opts):
         prepare(q, bench.vphoned.rpc, opts.toggle_rate)
         if opts.census:
             before = edges.mark(q, census=True)
-        if opts.frames:
-            initial = presents.header(presents.snapshot(pid))[1]
-            begin = presents.ticks()
-        result = play(q, not opts.hands_off)
-        if opts.frames:
-            end = presents.ticks()
+        capture = nullcontext()
+        if opts.window:
+            frequency, _ = presents.header(presents.snapshot(pid))
+            capture = window_changes.record(pid, frequency, DURATION, opts.window == "fast")
+        with capture as finish:
+            if opts.window and measure.session(opts.vm) != state:
+                raise RuntimeError("Phone changed before capture")
+            if opts.frames:
+                initial = presents.header(presents.snapshot(pid))[1]
+                begin = presents.ticks()
+            result = play(q, not opts.hands_off)
+            if opts.frames:
+                end = presents.ticks()
+            if finish is not None:
+                result["window"] = finish(begin, end)
         if opts.census:
             after = edges.mark(q, census=True)
             if after["mark"] != before["mark"] + 1:
@@ -95,7 +111,8 @@ def run(opts):
         if opts.frames:
             stats = presents.summarize(presents.snapshot(pid), initial, begin, end, False)
             result["presentation"] = {k: stats[k] for k in
-                                      ("calls", "interval_ms", "at_least_50ms", "first_ms", "tail_ms")}
+                                      ("calls", "interval_ms", "at_least_50ms", "first_ms", "tail_ms",
+                                       "long_inside_ms", "long_outside_ms", "gaps_ms")}
     finally:
         q.f.close()
     if measure.session(opts.vm) != state:
@@ -111,8 +128,12 @@ def main():
     parser.add_argument("--hands-off", action="store_true", help="Only press Start")
     parser.add_argument("--toggle-rate", action="store_true", help="Tap the rate control before starting")
     parser.add_argument("--frames", action="store_true", help="Read the developer Vulkan layer")
+    parser.add_argument("--window", nargs="?", const="default", choices=("default", "fast"),
+                        help="Count window changes with --frames. Use fast for a 1 ms capture request.")
     parser.add_argument("--census", action="store_true", help="Briefly pause on both sides of the round")
     opts = parser.parse_args()
+    if opts.window and (not opts.frames or opts.census):
+        parser.error("Use --window with --frames on a separate round without --census")
     if opts.out.exists() or opts.out.suffix.lower() != ".json" or not opts.out.parent.is_dir():
         parser.error("Choose a new JSON path in an existing folder")
     data = run(opts)
