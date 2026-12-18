@@ -4,6 +4,8 @@
 
 See the [longer-block experiment](LONGER.md) for conditional branch exits, alias and exception checks, and results at three branch limits.
 
+The [block entry experiments](ENTRY.md) include an interrupt test and a user-mode fixture that checks PC-relative addresses through two live aliases.
+
 ## Single-bit branches
 
 Read the [generated code sizes and two batches of loop timings](BRANCHES.md) before interpreting the results.

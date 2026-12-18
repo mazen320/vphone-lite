@@ -1,0 +1,104 @@
+diff --git a/tcg/i386/tcg-target.c.inc b/tcg/i386/tcg-target.c.inc
+--- a/tcg/i386/tcg-target.c.inc
++++ b/tcg/i386/tcg-target.c.inc
+@@ -1827,6 +1827,21 @@
+     tcg_out_jxx(s, jcc, label, small);
+ }
+ 
++#if defined(VPHONE_LITE_COMPACT_TB) && !defined(CONFIG_PLUGIN)
++/* The host emitter is shared by target configurations. */
++#define VPHONE_LITE_HOST_POLL 1
++static bool lite_fold_poll;
++
++/* One aligned, full-width load at the same point as the ordinary poll.
++ * Comparing with zero tests the same signed condition as TEST reg,reg. */
++static void tcg_out_lite_poll(TCGContext *s, intptr_t offset)
++{
++    tcg_out_modrm_offset(s, OPC_ARITH_EvIb, ARITH_CMP, TCG_AREG0, offset);
++    tcg_out8(s, 0);
++    tcg_out_jxx(s, JCC_JL, s->exitreq_label, false);
++}
++#endif
++
+ static void tgen_brcond(TCGContext *s, TCGType type, TCGCond cond,
+                         TCGReg arg1, TCGReg arg2, TCGLabel *label)
+ {
+diff --git a/tcg/tcg.c b/tcg/tcg.c
+--- a/tcg/tcg.c
++++ b/tcg/tcg.c
+@@ -1814,6 +1814,12 @@
+     TCGContext *s = &tcg_init_ctx;
+     int n, i;
+     TCGTemp *ts;
++#ifdef VPHONE_LITE_HOST_POLL
++    const char *poll_mode = getenv("VPHONE_LITE_FOLD_POLL");
++
++    /* Read once, before worker contexts are copied. */
++    lite_fold_poll = poll_mode && !strcmp(poll_mode, "1");
++#endif
+ 
+     memset(s, 0, sizeof(*s));
+     s->nb_globals = 0;
+@@ -7171,6 +7177,45 @@
+     }
+ }
+ 
++#ifdef VPHONE_LITE_HOST_POLL
++/*
++ * Match only gen_tb_start's non-icount poll after optimization and
++ * liveness. The first op loads a fresh temporary that dies in the
++ * adjacent branch. No global, instruction marker or label is skipped.
++ */
++static bool lite_try_poll(TCGContext *s, const TCGOp *ld)
++{
++    const intptr_t offset = (intptr_t)offsetof(CPUState, neg.icount_decr.u32)
++                            - (intptr_t)sizeof(CPUState);
++    const TCGOp *br = QTAILQ_NEXT(ld, link);
++    const TCGTemp *count = arg_temp(ld->args[0]);
++    const TCGTemp *zero;
++
++    if (!s->exitreq_label || s->carry_live ||
++        (tb_cflags(s->gen_tb) & (CF_USE_ICOUNT | CF_NOIRQ | CF_COUNT_MASK |
++                                 CF_NO_GOTO_TB | CF_NO_GOTO_PTR | CF_MEMI_ONLY |
++                                 CF_SINGLE_STEP | CF_BP_PAGE)) ||
++        TCGOP_TYPE(ld) != TCG_TYPE_I32 || TCGOP_FLAGS(ld) ||
++        ld->args[1] != tcgv_ptr_arg(tcg_env) || ld->args[2] != (TCGArg)offset ||
++        count->kind != TEMP_EBB || count->val_type != TEMP_VAL_DEAD ||
++        (ld->life & (SYNC_ARG | DEAD_ARG)) ||
++        !br || br->opc != INDEX_op_brcond || TCGOP_TYPE(br) != TCG_TYPE_I32 ||
++        TCGOP_FLAGS(br) || !(br->life & DEAD_ARG) ||
++        br->args[0] != ld->args[0] || br->args[2] != TCG_COND_LT ||
++        arg_label(br->args[3]) != s->exitreq_label) {
++        return false;
++    }
++    zero = arg_temp(br->args[1]);
++    if (zero->kind != TEMP_CONST || zero->type != TCG_TYPE_I32 || zero->val) {
++        return false;
++    }
++
++    tcg_reg_alloc_cbranch(s, s->reserved_regs);
++    tcg_out_lite_poll(s, offset);
++    return true;
++}
++#endif
++
+ int tcg_gen_code(TCGContext *s, TranslationBlock *tb, uint64_t pc_start)
+ {
+     VTSStats *vts = vts_get();
+@@ -7281,6 +7326,16 @@
+ 
+         vts_at = tcg_current_code_size(s);
+         switch (opc) {
++#ifdef VPHONE_LITE_HOST_POLL
++        case INDEX_op_ld:
++            /* Retain the original per-op size statistics and overflow checks. */
++            if (lite_fold_poll && !vts && op == QTAILQ_FIRST(&s->ops) &&
++                lite_try_poll(s, op)) {
++                op = QTAILQ_NEXT(op, link);  /* consumed brcond too */
++                break;
++            }
++            goto do_default;
++#endif
+         case INDEX_op_extrl_i64_i32:
+             assert(TCG_TARGET_REG_BITS == 64);
+             /*

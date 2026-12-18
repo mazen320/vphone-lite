@@ -1,0 +1,171 @@
+diff --git a/include/exec/translation-block.h b/include/exec/translation-block.h
+--- a/include/exec/translation-block.h
++++ b/include/exec/translation-block.h
+@@ -86,6 +86,11 @@
+     /* size of target code for this block (1 <= size <= TARGET_PAGE_SIZE) */
+     uint16_t size;
+     uint16_t icount;
++#ifdef VPHONE_LITE_COMPACT_TB
++    /* In existing alignment padding. Entry page offset + 1, or zero if
++     * this block needs the full PC at entry. Immutable after publication. */
++    uint32_t lite_page_pc;
++#endif
+ 
+     struct tb_tc tc;
+ 
+diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
+--- a/accel/tcg/translate-all.c
++++ b/accel/tcg/translate-all.c
+@@ -533,6 +533,9 @@
+     tcg_ctx->guest_mo = cpu->cc->tcg_ops->guest_default_memory_order;
+ 
+  restart_translate:
++#ifdef VPHONE_LITE_COMPACT_TB
++    tb->lite_page_pc = 0;
++#endif
+     trace_translate_block(tb, s.pc, tb->tc.ptr);
+ 
+     gen_code_size = setjmp_gen_code(env, tb, s.pc, host_pc, &max_insns, &ti);
+diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -963,6 +963,13 @@
+     if (tb_next->cflags & CF_INVALID) {
+         goto out_unlock_next;
+     }
++#ifdef VPHONE_LITE_COMPACT_TB
++    /* Never send a page-only PC to an ordinary entry. Leave that exit
++     * unlinked so its inline fallback still materializes the complete PC. */
++    if (tb->lite_page_pc && !tb_next->lite_page_pc) {
++        goto out_unlock_next;
++    }
++#endif
+     /* Atomically claim the jump destination slot only if it was NULL */
+     old = qatomic_cmpxchg(&tb->jmp_dest[n], (uintptr_t)NULL,
+                           (uintptr_t)tb_next);
+diff --git a/target/arm/cpu.c b/target/arm/cpu.c
+--- a/target/arm/cpu.c
++++ b/target/arm/cpu.c
+@@ -99,7 +99,16 @@
+ void arm_cpu_synchronize_from_tb(CPUState *cs,
+                                  const TranslationBlock *tb)
+ {
+-    /* The program counter is always up to date with CF_PCREL. */
++#ifdef VPHONE_LITE_COMPACT_TB
++    /* The interrupt check can leave a linked block before its first
++     * instruction. Its caller guaranteed the page, including virtual aliases. */
++    if (tb->lite_page_pc) {
++        CPUARMState *env = cpu_env(cs);
++        env->pc = (env->pc & TARGET_PAGE_MASK) | (tb->lite_page_pc - 1);
++        return;
++    }
++#endif
++    /* Otherwise the program counter is up to date with CF_PCREL. */
+     if (!(tb_cflags(tb) & CF_PCREL)) {
+         CPUARMState *env = cpu_env(cs);
+         /*
+diff --git a/accel/tcg/tcg-stats.c b/accel/tcg/tcg-stats.c
+--- a/accel/tcg/tcg-stats.c
++++ b/accel/tcg/tcg-stats.c
+@@ -24,6 +24,7 @@
+ /* Set before worker startup by the AArch64 translator, if present. */
+ int lite_a64_reported_limit = -1;
+ bool lite_a64_linked_exits;
++bool lite_a64_page_pc;
+ #endif
+ 
+ static void dump_drift_info(GString *buf)
+@@ -196,6 +197,7 @@
+         g_string_append_printf(buf, "Lite side limit     %d\n", lite_a64_reported_limit);
+         g_string_append_printf(buf, "Lite linked exits   %d\n",
+                                lite_a64_linked_exits);
++        g_string_append_printf(buf, "Lite page PC        %d\n", lite_a64_page_pc);
+     }
+ #endif
+     g_string_append_printf(buf, "TB avg target size  %zu max=%zu bytes\n",
+diff --git a/target/arm/tcg/translate-a64.c b/target/arm/tcg/translate-a64.c
+--- a/target/arm/tcg/translate-a64.c
++++ b/target/arm/tcg/translate-a64.c
+@@ -32,4 +32,7 @@
+ static TCGv_i64 cpu_X[32];
+ static TCGv_i64 cpu_pc;
++#ifdef VPHONE_LITE_COMPACT_TB
++extern bool lite_a64_page_pc;
++#endif
+ static bool lite_split_enabled;
+ static int vphone_side_limit;
+@@ -108,6 +111,10 @@
+     }
+ #ifndef CONFIG_USER_ONLY
+     extern int lite_a64_reported_limit;
++#if !defined(CONFIG_PLUGIN)
++    const char *page_pc = getenv("VPHONE_LITE_PAGE_PC");
++    lite_a64_page_pc = page_pc && !strcmp(page_pc, "1");
++#endif
+     lite_a64_reported_limit = vphone_side_limit;
+ #ifdef VPHONE_LITE_RETRY_LINKS
+     const char *linked = getenv("VPHONE_LITE_LINKED_EXITS");
+@@ -202,11 +209,32 @@
+     }
+ }
+ 
++static inline bool lite_page_entry(DisasContext *s)
++{
++#ifdef VPHONE_LITE_COMPACT_TB
++    return s->base.tb->lite_page_pc != 0;
++#else
++    return false;
++#endif
++}
++
+ static void gen_pc_plus_diff(DisasContext *s, TCGv_i64 dest, target_long diff)
+ {
+     assert(s->pc_save != -1);
+     if (tb_cflags(s->base.tb) & CF_PCREL) {
+-        tcg_gen_addi_i64(dest, cpu_pc, (s->pc_curr - s->pc_save) + diff);
++        /* At entry the low bits of cpu_pc may belong to a predecessor.
++         * Rebuild addresses from the current virtual page, never the virtual
++         * page that happened to trigger translation. A prior explicit PC
++         * write inside the block still permits the normal relative add. */
++        if (lite_page_entry(s) && s->pc_save == s->base.pc_first) {
++            TCGv_i64 page = tcg_temp_new_i64();
++            target_ulong base = s->base.pc_first & TARGET_PAGE_MASK;
++
++            tcg_gen_andi_i64(page, cpu_pc, TARGET_PAGE_MASK);
++            tcg_gen_addi_i64(dest, page, (s->pc_curr - base) + diff);
++        } else {
++            tcg_gen_addi_i64(dest, cpu_pc, (s->pc_curr - s->pc_save) + diff);
++        }
+     } else {
+         tcg_gen_movi_i64(dest, s->pc_curr + diff);
+     }
+@@ -1340,7 +1368,10 @@
+          * update to pc to the unlinked path.  A long chain of links
+          * can thus avoid many updates to the PC.
+          */
+-        if (tb_cflags(s->base.tb) & CF_PCREL) {
++        /* use_goto_tb guarantees that the destination stays on this page.
++         * For page-aware entries the unlinked path alone needs a full PC.
++         * Checked cross-page links and indirect targets always get one. */
++        if ((tb_cflags(s->base.tb) & CF_PCREL) && !lite_page_entry(s)) {
+             gen_a64_update_pc(s, diff);
+             tcg_gen_goto_tb(n);
+         } else {
+@@ -13672,6 +13703,17 @@
+     dc->pstate_ss = EX_TBFLAG_ANY(tb_flags, PSTATE__SS);
+     dc->is_ldex = false;
+ 
++#if defined(VPHONE_LITE_COMPACT_TB) && !defined(CONFIG_USER_ONLY)
++    /* Start with ordinary single-page EL0 execution. Special modes retain
++     * full PC updates, including guarded entry checks that read env->pc. */
++    if (lite_a64_page_pc && dc->user && !dc->ss_active &&
++        !dc->btype && !dc->guarded && !(dcbase->pc_first & 3) &&
++        dcbase->host_addr[0] && tb_page_addr0(dcbase->tb) != -1 &&
++        (tb_cflags(dcbase->tb) & ~(CF_CLUSTER_MASK | CF_PARALLEL)) == CF_PCREL) {
++        dcbase->tb->lite_page_pc = (dcbase->pc_first & ~TARGET_PAGE_MASK) + 1;
++    }
++#endif
++
+     /* Bound the number of insns to execute to those left on the page.  */
+     bound = -(dc->base.pc_first | TARGET_PAGE_MASK) / 4;
+ 

@@ -279,6 +279,9 @@ class Helpers(unittest.TestCase):
             enabled = int(ending == "\r\n")
             q.cmd.return_value["return"] += f"Lite linked exits   {enabled}" + ending
             self.assertEqual(translation_stats(q)["linked_exits"], enabled)
+            self.assertNotIn("page_pc", translation_stats(q))
+            q.cmd.return_value["return"] += f"Lite page PC        {enabled}" + ending
+            self.assertEqual(translation_stats(q)["page_pc"], enabled)
             q.cmd.return_value["return"] = q.cmd.return_value["return"].split("Lite side")[0]
 
     def test_arena_identification(self):

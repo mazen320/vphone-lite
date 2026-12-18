@@ -1,0 +1,149 @@
+"""Check exact interrupt resumption and x64 poll emission on a synthetic ARM64 guest."""
+import argparse
+import csv
+import os
+from pathlib import Path
+import re
+from statistics import median
+import struct
+import subprocess
+import tempfile
+import time
+
+import bench
+import edge_guest as edge
+
+
+POSITIONS = 37
+PC = "VPHONE_LITE_PAGE_PC"
+POLL = "VPHONE_LITE_FOLD_POLL"
+
+
+def ring():
+    """Each linked block starts with w2 equal to its index. All code fits in 4 KiB."""
+    kernel, _ = edge.images(loop=True)
+    words = []
+    for _ in range(POSITIONS - 1):
+        # add w2,w2,#1 / cbz w1,+8 (taken) / svc #0 (unreachable)
+        words += [0x11000442, 0x34000041, 0xD4000001]
+    # mov w2,#0 / b first
+    words.extend([0x52800002, 0x14000000 | (-(len(words) + 1) & 0x3FFFFFF)])
+    return kernel, struct.pack(f"<{len(words)}I", *words)
+
+
+def interrupt(q, uart):
+    uart.settimeout(10)
+    if uart.recv(1) != b"R":
+        raise RuntimeError("Missing UART handshake")
+    uart.sendall(b"\0")
+    seen = set()
+    for i in range(64):
+        time.sleep(.05 if i == 0 else .003)
+        q.cmd("stop")
+        text = q.cmd("human-monitor-command", **{"command-line": "info registers"})["return"]
+        pc = int(re.search(r"\bPC=([0-9a-fA-F]+)", text)[1], 16)
+        index = int(re.search(r"\bX02=([0-9a-fA-F]+)", text)[1], 16)
+        if index >= POSITIONS or pc != edge.USER + index * 12:
+            raise RuntimeError(f"Stop {i} expected block {index}, got PC {pc:#x}")
+        seen.add(index)
+        q.cmd("cont")
+    if len(seen) < 4:
+        raise RuntimeError("Insufficient movement between stops")
+    print(f"64 interrupts, {len(seen)} different entry PCs verified")
+
+
+def poll_sizes(exe, fold):
+    # The fork reports individual host block lengths without instruction
+    # text. Vary alignment so padding cannot hide every one-byte saving.
+    words = []
+    for n in range(6):
+        words.extend(0x91040000 | (r << 5) | r for r in range(n))  # add xN,xN,#256
+        words.append(0x14000001)  # b .+4
+    end = bench.START + 4 * len(words)
+    words.extend([0xD2800100, 0xF2B08000, 0xD4000002, 0x14000000])  # PSCI system off
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("VPHONE_", "QEMU_"))}
+    env.update(bench.BASE)
+    env.update({"VPHONE_LONG_TB": "0", POLL: str(fold)})
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "poll.guest").write_bytes(struct.pack(f"<{len(words)}I", *words))
+        args = [str(exe), "-M", "virt", "-cpu", bench.CPU, "-m", "64M", "-smp", "1",
+                "-accel", "tcg,tb-size=64,thread=multi", "-nodefaults", "-display", "none",
+                "-monitor", "none", "-nic", "none", "-serial", "none",
+                "-d", "op_opt,out_asm", "-dfilter", f"{bench.START:#x}..{end-1:#x}",
+                "-D", "poll.log", "-device",
+                f"loader,file=poll.guest,addr={bench.START:#x},cpu-num=0,force-raw=on"]
+        subprocess.run(args, env=env, cwd=tmp, stdin=subprocess.DEVNULL, timeout=30,
+                       check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        trace = (Path(tmp) / "poll.log").read_text(encoding="ascii", errors="replace")
+    sizes = [int(s) for s in re.findall(r"OUT: \[size=(\d+)\]", trace)]
+    if len(sizes) != 6 or trace.count("brcond_i32") != 6:
+        raise RuntimeError("Expected six interrupt checks in the optimized IR")
+    return sizes
+
+
+def branch_image(n):
+    """20,971,520 dynamic guards per selector with the normal 40-pass driver."""
+    kernel, _ = edge.images(loop=True)
+    count = (1 << 19) // n
+    words = [0x52800004 | count << 5]  # mov w4,#count
+    # add w2,w2,#1 / cbz w1,+8 / add w2,w2,#1
+    words.extend([0x11000442, 0x34000041, 0x11000442] * n)
+    # subs w4,w4,#1 / b.ne first guard / svc #0
+    words.extend([0x71000484, 0x54000001 | (-len(words) & 0x7FFFF) << 5, 0xD4000001])
+    return kernel, struct.pack(f"<{len(words)}I", *words)
+
+
+def timing(q, uart):
+    uart.settimeout(15)
+    with uart.makefile("rb") as reader:
+        if reader.read(1) != b"R":
+            raise RuntimeError("Missing UART handshake")
+        samples = [[], []]
+        for i in range(4):
+            for selector in (0, 1):
+                start = time.perf_counter()
+                uart.sendall(bytes([selector]))
+                raw = reader.read(4)
+                elapsed = time.perf_counter() - start
+                if raw != struct.pack("<I", edge.PASSES * (1 + selector) * (1 << 19)):
+                    raise RuntimeError(f"Guest checksum mismatch for selector {selector}")
+                if i:
+                    samples[selector].append(elapsed * 1000)
+    return [round(median(s), 4) for s in samples]
+
+
+def compare(exe, output):
+    with output.open("x", encoding="ascii", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(["guards", "round", "page_pc", "fold_poll", "taken_ms", "fallthrough_ms"])
+        for size in (32, 256, 2048):
+            sample = branch_image(size)
+            modes = ("00", "01", "10", "11")
+            for i in range(4):
+                for mode in modes if i % 2 == 0 else reversed(modes):
+                    settings = {PC: mode[0], POLL: mode[1]}
+                    values = edge.with_guest(exe, sample, settings, timing, cache=64)
+                    writer.writerow([size, i + 1, *mode, *values])
+            print(f"Measured all four settings with {size} guards")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("candidate", type=Path)
+    parser.add_argument("--timings", type=Path, help="Also save synthetic branch timings in a new CSV")
+    args = parser.parse_args()
+    exe = args.candidate.resolve(strict=True)
+    normal, folded = (poll_sizes(exe, i) for i in (0, 1))
+    savings = [a - b for a, b in zip(normal, folded)]
+    if max(savings) != 4 or not set(savings) <= {0, 4}:
+        raise RuntimeError(f"Unconfirmed poll folding, block sizes {normal} vs {folded}")
+    print(f"Six x64 blocks (bytes) {normal} -> {folded}")
+    for page, fold in ((0, 0), (0, 1), (1, 0), (1, 1)):
+        print(f"Page PC {page}, folded poll {fold}")
+        edge.with_guest(exe, ring(), {PC: str(page), POLL: str(fold)}, interrupt, cache=64)
+    if args.timings:
+        compare(exe, args.timings)
+
+
+if __name__ == "__main__":
+    main()

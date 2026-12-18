@@ -179,19 +179,25 @@ def main():
 
 
 def run(exe, census, loop):
+    # Keep one terminal conditional per guard in both probe modes.
+    settings = {SWITCH: "all" if census else "1", "VPHONE_LONG_TB": "3" if loop else "0"}
+    with_guest(exe, images(loop), settings, lambda q, uart: exercise(q, uart, census, loop))
+
+
+def with_guest(exe, binaries, settings, exercise_guest, *, cache=1024):
+    """Run a bounded EL0 fixture with its own QMP monitor and loopback UART."""
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("VPHONE_", "QEMU_"))}
     env.update(bench.BASE)
-    # Keep one terminal conditional per guard in both probe modes.
-    env.update({SWITCH: "all" if census else "1", "VPHONE_LONG_TB": "3" if loop else "0"})
+    env.update(settings)
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as server:
-        for name, data in zip(("kernel.bin", "guards.bin"), images(loop)):
+        for name, data in zip(("kernel.bin", "guards.bin"), binaries):
             (Path(tmp) / name).write_bytes(data)
         # Private loopback UART. No emulated NIC, disk, firmware or guest OS.
         server.bind(("127.0.0.1", 0))
         server.listen(1)
         server.settimeout(20)
         args = [str(exe), "-M", "virt", "-cpu", bench.CPU, "-m", "64M", "-smp", "1",
-                "-accel", "tcg,tb-size=1024,thread=multi", "-nodefaults", "-display", "none",
+                "-accel", f"tcg,tb-size={cache},thread=multi", "-nodefaults", "-display", "none",
                 "-monitor", "none", "-nic", "none", "-qmp", "stdio", "-chardev",
                 f"socket,id=uart,host=127.0.0.1,port={server.getsockname()[1]}",
                 "-serial", "chardev:uart",
@@ -204,10 +210,11 @@ def run(exe, census, loop):
             try:
                 q = Monitor(child)
                 with server.accept()[0] as uart:
-                    exercise(q, uart, census, loop)
+                    result = exercise_guest(q, uart)
                 q.cmd("quit")
                 if child.wait(timeout=10):
                     raise RuntimeError("QEMU shutdown failed")
+                return result
             finally:
                 watchdog.cancel()
                 watchdog.join()
