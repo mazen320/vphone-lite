@@ -11,6 +11,7 @@ The [Orbit comparison](tests/games/Orbit/WINDOWS.md) checks the Preview 6 and up
 ## Latest developer comparisons
 
 - [Smaller translation records in iOS](tests/phone/NARROW.md) reduced mean working set by 187 MiB across two pairs of boots. One launch opened the wrong app and one drag had 29 long gaps. This layout remains experimental.
+- [Graphics register writes](tests/frames/STORES.md) measures how much of each pause occurred before QEMU received a write, and how long it waited on the global lock.
 - [Display queue wakeups](tests/frames/FIFO.md) separates the time before the wake request from the time the reader takes to deliver a command. It also varies the return speed.
 - [Same-page jumps on iOS](tests/phone/PAGE-PC.md) compares two ARM64 translation changes across eight boots, 120 launches and 32 scrolling trials.
 - [CPU activity when scrolling](tests/frames/RETURN.md) compares long and short drags that reach the same finger position at the same time.

@@ -101,10 +101,13 @@ def window_activity(moves, begin, reference):
     return row
 
 
-def timing(q, pid, slot, leg, with_stages, delay=0, probe=None, capture=None, speed=False):
+def timing(q, pid, slot, leg, with_stages, delay=0, probe=None, capture=None, speed=False,
+           stores=False):
     moves = activity.Moves(q, probe) if probe is not None else None
     if with_stages:
         _, si = stages.header(stages.snapshot(pid))
+    if stores:
+        _, mi = stages.header(stages.snapshot(pid, stores=True))
     frequency, pi = presents.header(presents.snapshot(pid))
     if moves is not None and moves.frequency != frequency:
         raise ValueError("Unexpected activity clock")
@@ -120,6 +123,10 @@ def timing(q, pid, slot, leg, with_stages, delay=0, probe=None, capture=None, sp
             # The regular 500 ms turn grid in stages.summarize doesn't describe
             # these custom gestures. Use the actual scheduled return in the trial.
             capture.update({k: trace[k] for k in ("version", "queue_us", "stages_us", "fifo_us")})
+            if stores:
+                from stores import decode
+                capture["stores_us"] = decode(stages.snapshot(pid, mi, stores=True), mi,
+                                              frequency, begin, end)
         elif trace["version"] not in (3, 4):
             raise ValueError("Use version 3 or 4 stage instrumentation")
         streams = {"queue": trace["queue_us"], "encode": trace["stages_us"]["first_encode"]}
@@ -175,6 +182,20 @@ def order(repeats, turns=TURNS):
             yield i + 1, pos, t
 
 
+def wake(rpc):
+    """After a lock screen transition, require a second stable observation."""
+    state = rpc("screen.unlock", {})
+    if state.get("was_locked") or state.get("was_screen_off"):
+        time.sleep(4)
+        state = rpc("screen.unlock", {})
+        if state.get("was_locked") or state.get("was_screen_off"):
+            raise RuntimeError("Test phone locked again during wake")
+    else:
+        time.sleep(2)
+    if state.get("locked") is not False or state.get("screen_off") is not False:
+        raise RuntimeError("Cannot confirm an unlocked test display")
+
+
 def run(args):
     state = measure.session(args.vm)
     pid = int(state["Pid"])
@@ -190,12 +211,18 @@ def run(args):
             raise RuntimeError("Finish phone setup first")
         if not args.hold:
             if args.stages:
-                stages.header(stages.snapshot(pid))
+                head = stages.snapshot(pid)
+                freq, _ = stages.header(head)
+                if args.fifo and stages.HEADER.unpack_from(head)[1] != 4:
+                    raise RuntimeError("Use version 4 to measure FIFO activity")
+                if args.stores:
+                    header = stages.snapshot(pid, stores=True)
+                    if stages.header(header)[0] != freq or stages.HEADER.unpack_from(header)[1] != 1:
+                        raise RuntimeError("Expected matching graphics store and FIFO clocks")
             presents.header(presents.snapshot(pid))
         if measure.session(args.vm) != state:
             raise RuntimeError("Test phone changed")
-        rpc("screen.unlock", {})
-        time.sleep(2)
+        wake(rpc)
         if not rpc("apps.launch", {"bundle_id": measure.BUNDLES[0]}).get("frontmost_verified"):
             raise RuntimeError("Cannot confirm Settings")
         time.sleep(6)
@@ -226,7 +253,8 @@ def run(args):
                     reference = Pattern(sample())
                     row = shift(reference, motion(q, slot, sample, leg=leg, delay=delay, speed=args.speed))
                 else:
-                    row = timing(q, pid, slot, leg, args.stages, delay, probe, capture, args.speed)
+                    row = timing(q, pid, slot, leg, args.stages, delay, probe, capture, args.speed,
+                                 args.stores)
                 if args.delay:
                     row = dict(lead_ms=round(1000 * delay), **row)
                 values = dict(trial=i, position=pos, turn_ms=round(1000 * (slot + lead) / HZ), **row)
@@ -258,6 +286,7 @@ if __name__ == "__main__":
     parser.add_argument("--stages", action="store_true", help="Add developer version 3 or 4 first encodes")
     parser.add_argument("--fifo", type=Path, help="Write private v4 FIFO timelines and block counters to new JSONL")
     parser.add_argument("--activity", action="store_true", help="Measure app CPU cycles and move acknowledgements around the nominal return")
+    parser.add_argument("--stores", action="store_true", help="Include the optional graphics MMIO timing probe")
     sweep = parser.add_mutually_exclusive_group()
     sweep.add_argument("--delay", action="store_true", help="Delay a short sweep to match a longer return time")
     sweep.add_argument("--speed", action="store_true", help="Use a 48% outward swipe with three return speeds")
@@ -265,6 +294,8 @@ if __name__ == "__main__":
     parser.add_argument("--hold", action="store_true", help="Measure positions instead of timing")
     parser.add_argument("--repeats", type=int, default=4, choices=range(1, 13))
     args = parser.parse_args()
+    if args.stores and not args.fifo:
+        parser.error("--stores requires --fifo")
     if args.fifo:
         if args.hold or args.fifo.exists() or args.fifo.suffix.lower() != ".jsonl":
             parser.error("Use --fifo with a timed sweep and a new .jsonl file")

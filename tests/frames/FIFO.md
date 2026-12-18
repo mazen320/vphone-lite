@@ -4,6 +4,8 @@
 
 18 December 2026 · Ryzen 9 9950X3D · Windows 11 x64 · 64 GB · RTX 3080 · NVMe SSD · 144 Hz desktop · iPhone 16 · iOS 27.0.1 · 860 × 1864 at 60 Hz · Standard graphics
 
+The [follow-up on graphics register writes](STORES.md) covers the time before these wake requests, including acquisition of the QEMU lock.
+
 ## Matched returns
 
 The two 840 ms gestures return to the same finger position at the same time. One starts with a stationary 160 ms press, then moves up and down 34% of screen height. The other moves immediately over 42%. Each trial has another 440 ms of motion after the return. The [complete series](fifo-paired.csv) includes the original short swipe as a third control.

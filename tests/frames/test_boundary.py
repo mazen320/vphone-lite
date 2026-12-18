@@ -21,6 +21,23 @@ class Clock:
 
 
 class Boundary(unittest.TestCase):
+    def test_verify_wake_after_lock_screen(self):
+        calls = []
+        def rpc(method, params):
+            calls.append(method)
+            return dict(locked=False, screen_off=False, was_locked=len(calls) == 1,
+                        was_screen_off=len(calls) == 1)
+        with patch.object(b.time, "sleep") as sleep:
+            b.wake(rpc)
+        self.assertEqual(calls, ["screen.unlock"] * 2)
+        sleep.assert_called_once_with(4)
+
+    def test_do_not_proceed_on_unconfirmed_wake(self):
+        for status in ({}, dict(locked=True, screen_off=False), dict(locked=False, screen_off=True),
+                       dict(locked=False, screen_off=False, was_locked=True)):
+            with patch.object(b.time, "sleep"), self.assertRaises(RuntimeError):
+                b.wake(lambda *_: status)
+
     def test_delayed_short_sweep(self):
         times = []
         q = Clock()

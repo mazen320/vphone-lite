@@ -50,6 +50,22 @@ Version 4 records FIFO slot numbers and timestamps in memory. It distinguishes a
 - Block counters cover the entire gesture plus about 650 ms after release. `io_total_us` sums guest-facing block device read, write and flush times, including overlapping requests. Blank means unavailable. These counters do not cover host paging or all Windows disk activity.
 - Use short trials. The 65,536 slots can fill in less than 12 seconds. Before a swipe the reader samples the write cursor. After release it freezes a new cursor, verifies the measured ranges twice, then checks every sequence stamp. Newer events outside those ranges can arrive while the reader copies. An interrupted producer can publish after capture, so interpret missing boundary pairs cautiously. An overwritten or inconsistent trace fails the trial.
 
+## Measure the wait for the QEMU lock
+
+The optional Windows x64 [store probe](stores.patch) captures writes overlapping the root and child FIFO notification registers in the vresearch101 machine. Use a local developer tree with the version 4 renderer. Before compiling QEMU, apply the patch to its source directory with `git apply --check` followed by `git apply`. Leave the patch out of release builds. Set both variables before starting the test engine. Enable the Vulkan timing layer as above.
+
+```powershell
+$env:VPHONE_LITE_STAGES = '4'
+$env:VPHONE_LITE_STORES = '1'
+# Start the dedicated test phone, verify setup and allow the system to settle.
+python -B tests/frames/boundary.py --checkout $source --vm $phone --delay --repeats 4 --stores --fifo .build/stores.jsonl --out .build/returns.csv
+python -B tests/frames/stores.py .build/stores.jsonl
+```
+
+The extra ring uses the same Windows performance counter and a separate mapping. It captures time, CPU index and phase without storing register contents. Markers surround I/O preparation, acquisition of QEMU's global lock and dispatch of the write. A request to recompile the current instruction exits the helper before lock acquisition. Count those requests separately and avoid inferring a retry from CPU identity.
+
+The [exporter](stores.py) checks the complete per-CPU sequence and uses the worst presentation interval selected by [fifo.py](fifo.py). The longest measured lock wait is clipped to the interval. The display columns require an unambiguous wake and exactly one overlapping dispatch at the wake timestamp. A write can start before the previous presentation. Time between the two lock markers includes instrumentation and descheduling. A short wait here leaves work before the MMIO helper, other lock sites and the guest scheduler unmeasured. Keep the raw capture private.
+
 ## Make the test build
 
 Use the [native build instructions](../../native/README.md). From MSYS2 CLANG64, give the script a new folder without spaces. It applies [the renderer hooks](renderer.patch) to the pinned reims-vgpu source and adds the [Windows recorder](stages.rs) to the candidate only.

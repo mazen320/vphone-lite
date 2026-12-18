@@ -60,7 +60,7 @@ def frozen_read(view, initial, read=c.string_at):
     return buf
 
 
-def snapshot(pid, initial=None):
+def snapshot(pid, initial=None, *, stores=False):
     """Open an existing read-only view. A missing probe must never create a ring."""
     kernel = c.WinDLL("kernel32", use_last_error=True)
     kernel.OpenFileMappingW.argtypes = [c.c_ulong, c.c_int, c.c_wchar_p]
@@ -70,9 +70,10 @@ def snapshot(pid, initial=None):
     kernel.UnmapViewOfFile.argtypes = [c.c_void_p]
     kernel.CloseHandle.argtypes = [c.c_void_p]
     read = 4  # FILE_MAP_READ
-    handle = kernel.OpenFileMappingW(read, 0, f"Local\\VPhoneLiteStages-{int(pid)}")
+    kind = "Stores" if stores else "Stages"
+    handle = kernel.OpenFileMappingW(read, 0, f"Local\\VPhoneLite{kind}-{int(pid)}")
     if not handle:
-        raise RuntimeError("Renderer stage probe unavailable") from c.WinError(c.get_last_error())
+        raise RuntimeError(f"{kind} probe unavailable") from c.WinError(c.get_last_error())
     try:
         view = kernel.MapViewOfFile(handle, read, 0, 0, SIZE)
         if not view:
