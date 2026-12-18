@@ -61,10 +61,12 @@ namespace Lite
             return new MemoryPlan(choice, SmallPhone || current.SmallPhone, Math.Min(CacheMiB, current.CacheMiB));
         }
 
-        internal bool PauseForMemory(PcInfo pc, bool launchAnyway)
+        internal bool PauseForMemory(PcInfo pc, bool launchAnyway, bool rechecking=false)
         {
-            return choice == MemoryChoice.Automatic && !launchAnyway &&
-                Checks.BelowBudget(pc, Checks.ProfileEstimateMiB(pc, CacheMiB, SmallPhone));
+            if (choice != MemoryChoice.Automatic || launchAnyway) return false;
+            // After a low-memory pause, require fresh readings for both limits.
+            if (rechecking && (pc.AvailableMiB < 0 || pc.CommitFreeMiB < 0)) return true;
+            return Checks.BelowBudget(pc, Checks.ProfileEstimateMiB(pc, CacheMiB, SmallPhone));
         }
     }
 

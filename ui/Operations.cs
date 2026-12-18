@@ -81,7 +81,7 @@ namespace Lite {
                 else secondary.Text="Please keep this window open.";
             });
         }
-        internal async void Operate(string operation,string folder,MemoryPlan plan=null,bool launchAnyway=false) {
+        internal async void Operate(string operation,string folder,MemoryPlan plan=null,bool launchAnyway=false,bool rechecking=false) {
             if(busy) return;
             bool smallPhone=false;
             var launch=LaunchResult.Requested;
@@ -121,7 +121,7 @@ namespace Lite {
                     var memory=new PcInfo();
                     Checks.UpdateMemory(memory);
                     plan=plan.Recheck(memory);
-                    if(plan.PauseForMemory(memory,launchAnyway)) paused=memory;
+                    if(plan.PauseForMemory(memory,launchAnyway,rechecking)) paused=memory;
                     else {
                         cancel.IsEnabled=false; Status("Starting the emulator",-1);
                         smallPhone=plan.SmallPhone;

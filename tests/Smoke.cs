@@ -277,6 +277,13 @@ namespace Lite {
                 Expect(body.Children.OfType<Border>().Select(b=>b.Child).OfType<DockPanel>()
                     .SelectMany(row=>row.Children.OfType<TextBlock>()).Any(t=>t.Text=="Unknown"),
                     "Missing readings must not display a false deficit");
+                Expect(body.Children.OfType<TextBlock>().Any(t=>t.Text=="Memory is low"),
+                    "A known commit shortfall still warns when RAM is unknown");
+                paused.CommitFreeMiB=-1;
+                l.ShowMemoryPause(@"D:\Phones\iPhone 16",paused,pausedPlan);
+                Render(l,"launch-memory-unknown",710,475);
+                Expect(body.Children.OfType<TextBlock>().Any(t=>t.Text=="Memory check incomplete"),
+                    "A failed retry must not imply Windows reported low memory");
                 pc.RamGiB=32; pc.AvailableMiB=12000;
                 l.ShowReady(@"D:\Phones\iPhone 16",pc,18L<<30);
                 Expect(!fourGiB() && memoryWarning().Contains("4 GiB phone"),"Larger PCs retain the usual guest and warning");

@@ -151,9 +151,11 @@ namespace Lite {
             return available>=budget?value:value+"   ·   "+(budget-available).ToString("N0")+" MiB below estimate";
         }
         internal void ShowMemoryPause(string path,PcInfo pc,MemoryPlan plan) {
-            Header("PHONE FOLDER","Memory is low",
-                "The phone hasn’t started. Close unused apps, then recheck. If memory is still low, you’ll return here.",()=>Review(path));
             int budget=Checks.ProfileEstimateMiB(pc,plan.CacheMiB,plan.SmallPhone);
+            bool low=Checks.BelowBudget(pc,budget);
+            Header("PHONE FOLDER",low?"Memory is low":"Memory check incomplete",
+                low?"The phone hasn’t started. Close unused apps, then recheck.":
+                    "The phone hasn’t started. Windows couldn’t report both memory readings. Try again.",()=>Review(path));
             Space(8);
             KV("Automatic",(plan.SmallPhone?"4 GiB phone (test)":"8 GiB phone")+"   ·   "+plan.CacheMiB/1024+" GiB cache");
             KV("Launch estimate",budget.ToString("N0")+" MiB");
@@ -164,10 +166,10 @@ namespace Lite {
             // Both actions revalidate the runtime and carry forward the reduced plan.
             // The override is local to this attempt, never saved as a preference.
             var options=new StackPanel{Orientation=Orientation.Horizontal};
-            var proceed=Btn("Launch anyway",()=>Operate("launch",path,plan,true));
+            var proceed=Btn("Launch anyway",()=>Operate("launch",path,plan,launchAnyway:true));
             proceed.Margin=new Thickness(0,0,10,0);
             options.Children.Add(proceed);
-            options.Children.Add(Btn("Recheck and launch",()=>Operate("launch",path,plan),true));
+            options.Children.Add(Btn("Recheck and launch",()=>Operate("launch",path,plan,rechecking:true),true));
             primary.Content=options;
         }
         internal void ShowReady(string path,PcInfo pc,long bytes) {

@@ -41,10 +41,21 @@ public static class ChecksTest
             var manual = MemoryPlan.Select(pc,choice).Recheck(pc);
             Expect(!manual.PauseForMemory(pc,false), "manual choice never pauses " + choice);
         }
+        Func<int,int,bool> stillPaused = (ram,commit) => {
+            var fresh = new PcInfo { RamGiB=16, AvailableMiB=ram, CommitFreeMiB=commit };
+            return reduced.Recheck(fresh).PauseForMemory(fresh,false,rechecking:true);
+        };
+        Expect(stillPaused(9727,9728) && stillPaused(9728,9727), "retry still below one limit");
+        Expect(stillPaused(-1,9728) && stillPaused(9728,-1), "retry requires both readings");
+        Expect(stillPaused(-1,-1), "failed retry cannot confirm recovery");
+        var missing = new PcInfo();
+        Expect(!reduced.Recheck(missing).PauseForMemory(missing,true) && stillPaused(-1,-1),
+            "override after a failed reading applies only once");
+        Expect(!stillPaused(9728,9728), "retry at both limits can launch");
         pc.AvailableMiB = pc.CommitFreeMiB = 18000;
         pc.CacheMiB = 4096;
         var retry = reduced.Recheck(pc);
-        Expect(!retry.PauseForMemory(pc,false) && retry.SmallPhone && retry.CacheMiB == 2048,
+        Expect(!retry.PauseForMemory(pc,false,rechecking:true) && retry.SmallPhone && retry.CacheMiB == 2048,
             "recovery allows retry without raising the requested memory");
         pc.RamGiB = 32;
         pc.AvailableMiB = 12000;
