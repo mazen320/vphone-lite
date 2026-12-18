@@ -226,6 +226,23 @@ class Boundary(unittest.TestCase):
         self.assertNotIn("encode_count", result)
         self.assertNotIn("reference_us", result)
 
+    def test_execution_samples_bracket_the_actual_worst_interval(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        profile = Mock()
+        profile.during_trial.return_value = nullcontext()
+        profile.windows.return_value = {"gap_peak_translated": 5}
+        calls = [(1000 + t, 1001 + t, 0) for t in (670000, 760000, 815000, 860000, 900000)]
+        with (patch.object(b.presents, "header", return_value=(1000000, 1)),
+              patch.object(b.presents, "snapshot", return_value=None),
+              patch.object(b.presents, "ticks", side_effect=[1000, 1300000]),
+              patch.object(b.presents, "checked_calls", return_value=(1000000, 2, calls)),
+              patch.object(b, "motion", return_value={"peak_us": 838000})):
+            result = b.timing(None, 1, 51, .34, False, .16, execution=profile)
+        profile.during_trial.assert_called_once_with()
+        profile.windows.assert_called_once_with(1000, 1000000, 840000, 670000, 90000)
+        self.assertEqual(result["gap_peak_translated"], 5)
+
     def test_fixed_activity_windows(self):
         begin, reference = 12345000, 840000
         moves = object.__new__(b.activity.Moves)

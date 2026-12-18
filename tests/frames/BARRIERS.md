@@ -30,7 +30,7 @@ The fixed return window also included the entire pause on all four long swipes f
 
 The first short swipe from the top recorded 35.635 ms of new code generation on its busiest CPU in the return window, yet its longest gap was 14.513 ms. The translation cache cleared once between the checks before and after the series. Its exact timing is unknown. No measured window recorded a barrier fallback. The longest snapshot took 251 µs. The phone shut down normally after the test.
 
-The [earlier graphics measurements](IRQ.md) place most of the delay before the next graphics queue notification. A useful next comparison would identify how much of that time the busiest virtual CPU spends running existing guest code versus waiting in other host services.
+The [earlier graphics measurements](IRQ.md) place most of the delay before the next graphics queue notification. The [follow-up sampling test](EXECUTION.md) checks which code the busiest CPU thread was running during each pause.
 
 ## Measuring completed work
 

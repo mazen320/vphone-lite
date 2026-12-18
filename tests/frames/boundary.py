@@ -16,6 +16,7 @@ import measure
 import presents
 import stages
 import translation
+import traffic
 from phases import Probe
 from tap import Pattern
 
@@ -153,7 +154,7 @@ def window_activity(moves, begin, reference):
 
 
 def timing(q, pid, slot, leg, with_stages, delay=0, probe=None, capture=None, speed=False,
-           stores=False, irq=False, translations=False):
+           stores=False, irq=False, translations=False, execution=None):
     moves = activity.Moves(q, probe) if probe is not None else None
     counters = TranslationMoves(moves, probe) if translations else None
     if with_stages:
@@ -165,9 +166,10 @@ def timing(q, pid, slot, leg, with_stages, delay=0, probe=None, capture=None, sp
     frequency, pi = presents.header(presents.snapshot(pid))
     if moves is not None and moves.frequency != frequency:
         raise ValueError("Unexpected activity clock")
-    begin = presents.ticks()
-    row = motion(counters or moves or q, slot, leg=leg, delay=delay, speed=speed)
-    end = presents.ticks()
+    with execution.during_trial() if execution is not None else nullcontext():
+        begin = presents.ticks()
+        row = motion(counters or moves or q, slot, leg=leg, delay=delay, speed=speed)
+        end = presents.ticks()
     data = presents.snapshot(pid)
     if with_stages:
         trace = stages.summarize(stages.snapshot(pid, si), si, begin, end, data, pi, 500)
@@ -206,6 +208,9 @@ def timing(q, pid, slot, leg, with_stages, delay=0, probe=None, capture=None, sp
         if len(moves.samples) != row["sent"]:
             raise ValueError("Incomplete move samples")
         row.update(window_activity(moves, begin, nominal))
+    if execution is not None:
+        row.update(execution.windows(begin, frequency, nominal,
+                                     row["queue_start_us"], row["queue_worst_us"]))
     if counters is not None:
         if len(counters.samples) != row["sent"]:
             raise ValueError("Incomplete translation samples")
@@ -290,6 +295,8 @@ def run(args):
         if args.activity and measure.session(args.vm) != state:
             raise RuntimeError("Test phone changed")
         with (Probe(pid, q, translations=args.translations) if args.activity else nullcontext()) as probe, \
+                (traffic.profile(args.vm, state, q, args.checkout, probe, execution=True)
+                 if args.execution else nullcontext()) as execution, \
                 tempfile.TemporaryDirectory(dir=args.out.parent) as folder, \
                 (args.fifo.open("x", encoding="ascii") if args.fifo else nullcontext()) as log, \
                 args.out.open("x", newline="", encoding="ascii") as stream:
@@ -312,7 +319,7 @@ def run(args):
                     row = shift(reference, motion(q, slot, sample, leg=leg, delay=delay, speed=args.speed))
                 else:
                     row = timing(q, pid, slot, leg, args.stages, delay, probe, capture, args.speed,
-                                 args.stores, args.irq, args.translations)
+                                 args.stores, args.irq, args.translations, execution)
                 if args.delay:
                     row = dict(lead_ms=round(1000 * delay), **row)
                 values = dict(trial=i, position=pos, turn_ms=round(1000 * (slot + lead) / HZ), **row)
@@ -344,6 +351,8 @@ if __name__ == "__main__":
     parser.add_argument("--stages", action="store_true", help="Add developer version 3 or 4 first encodes")
     parser.add_argument("--fifo", type=Path, help="Write private v4 FIFO timelines and block counters to new JSONL")
     parser.add_argument("--activity", action="store_true", help="Measure app CPU cycles and move acknowledgements around the nominal return")
+    parser.add_argument("--execution", action="store_true",
+                        help="Sample the packaged Lite CPU threads during the swipe (adds overhead)")
     parser.add_argument("--translations", action="store_true",
                         help="Add completed translation and TLB barrier times to --activity")
     parser.add_argument("--stores", action="store_true", help="Include the optional graphics MMIO timing probe")
@@ -363,7 +372,9 @@ if __name__ == "__main__":
         if args.hold or args.fifo.exists() or args.fifo.suffix.lower() != ".jsonl":
             parser.error("Use --fifo with a timed sweep and a new .jsonl file")
         args.stages = True
-    if args.translations:
+    if args.execution and (args.stages or args.translations):
+        parser.error("Use --execution on the packaged Lite engine without developer probes")
+    if args.translations or args.execution:
         args.activity = True
     if args.activity and args.hold:
         parser.error("--activity requires a timed sweep without --hold")

@@ -10,6 +10,7 @@ The [Orbit comparison](tests/games/Orbit/WINDOWS.md) checks the Preview 6 and up
 
 ## Latest developer comparisons
 
+- [CPU sampling during long swipes](tests/frames/EXECUTION.md) covers 36 gestures. The busiest virtual CPU accounted for 28.3% of sampled cycles on long returns from the top, compared with 22.1% on a shorter matched return.
 - [CPU waits during a scroll pause](tests/frames/BARRIERS.md) accounted for at most 0.73 ms per application CPU in completed TLB barriers around four gaps of 61–80 ms.
 - [Keeping registers live across memory accesses](tests/phone/KEEP-TEMPS.md) took 2.25% longer at the median across 36 launches. The first boot won every comparison, whichever setting it used.
 - [Releasing translation records on a cache clear](tests/phone/TRIM-RECORDS.md) reduced average resident memory by 298 MiB across two pairs of boots. Both settings recorded 23 long gaps.

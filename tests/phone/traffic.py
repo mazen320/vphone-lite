@@ -98,6 +98,9 @@ class Profile:
         data = bytes(self.buf)
         return classify(*self.upstream.decode(data), data)
 
+    def record(self, start, end, thread, cycles, kind):
+        self.samples.append((start, end, kind))
+
     def collect(self, stop):
         previous = {}
         target = time.perf_counter()
@@ -113,7 +116,7 @@ class Profile:
                     if cycles < last:
                         raise ValueError("Thread cycles decreased")
                     kind = self.category(address) if cycles - last > BUSY_CYCLES else "idle"
-                    self.samples.append((before, end, kind))
+                    self.record(before, end, i, cycles - last, kind)
                 previous[i] = start, cycles
                 target += 1 / HZ
                 delay = target - time.perf_counter()
@@ -140,8 +143,59 @@ class Profile:
                 worker.result()
 
 
+EXECUTION_CLASSES = ("idle", "translated", "emulator", "system", "other", "unknown")
+
+
+class ExecutionProfile(Profile):
+    """Count sampled execution locations without decoding or exporting instructions."""
+
+    def category(self, address):
+        region = self.symbols.location(address)[0]
+        if region == "translated guest code":
+            return "translated"
+        if region == "unknown memory":
+            return "unknown"
+        name = region.replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if name == "qemu-system-aarch64.exe":
+            return "emulator"
+        if name in ("ntdll.dll", "kernel32.dll", "kernelbase.dll"):
+            return "system"
+        return "other"
+
+    def record(self, start, end, thread, cycles, kind):
+        self.samples.append((start, end, thread, cycles, kind))
+
+    def windows(self, begin, frequency, reference, gap, length):
+        """Include only same-thread pairs that fit inside the selected interval."""
+        if frequency != self.probe.frequency or frequency <= 0 or length <= 0:
+            raise ValueError("Invalid sampling clock or gap")
+        row = {"sample_hz": HZ}
+        for name, start, stop in (("prior", reference - 200000, reference - 80000),
+                                  ("return", reference - 80000, reference + 40000),
+                                  ("gap", gap, gap + length)):
+            # Convert inward to whole ticks. Compare the complete sampling pair.
+            left = begin + (start * frequency + 999999) // 1000000
+            right = begin + stop * frequency // 1000000
+            pairs = [(i, cycles, kind) for a, b, i, cycles, kind in self.samples
+                     if a >= left and b <= right]
+            totals = Counter()
+            for i, cycles, _ in pairs:
+                totals[i] += cycles
+            busiest = max(totals, key=totals.get, default=None)
+            for group, values in (("all", pairs), ("peak", [r for r in pairs if r[0] == busiest])):
+                prefix = f"{name}_{group}_"
+                row[prefix + "cycles"] = sum(r[1] for r in values)
+                counts = Counter(r[2] for r in values)
+                if counts.keys() - EXECUTION_CLASSES:
+                    raise ValueError("Unexpected execution category")
+                for key in EXECUTION_CLASSES:
+                    row[prefix + key] = counts[key]
+            row[name + "_sampled_threads"] = len(totals)
+        return row
+
+
 @contextmanager
-def profile(vm, state, q, checkout, probe):
+def profile(vm, state, q, checkout, probe, *, execution=False):
     """Bind only to the application CPUs of the active packaged Lite phone."""
     pid = int(state["Pid"])
     with ExitStack() as stack:
@@ -163,7 +217,8 @@ def profile(vm, state, q, checkout, probe):
             raise RuntimeError("Missing or mismatched application CPU threads")
         if current()[0] != path:
             raise RuntimeError("Emulator changed")
-        yield Profile(probe, upstream, process, [handles[t] for t in ids])
+        sampler = ExecutionProfile if execution else Profile
+        yield sampler(probe, upstream, process, [handles[t] for t in ids])
         if current()[0] != path or phases.cpu_threads(q)[:-1] != ids:
             raise RuntimeError("CPU mapping changed")
 
