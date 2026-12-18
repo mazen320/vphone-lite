@@ -45,6 +45,14 @@ Each row summarizes [four drags](../frames/narrow-drags.csv) covering 48 seconds
 
 No scheduled moves were skipped. In nr3 the second drag farther down the list contributed 29 of the 30 long gaps. They took 2,137 ms in total. Only 9.81 ms of that time was inside the presentation calls. The translation cache cleared once during the app phase on each boot and never during the measured drags. The record allocation stayed at the same committed size within each boot. We cannot attribute this cluster to the layout from one occurrence. See the [display queue investigation](../frames/FIFO.md) for a separate test at the top of the list. All four boots shut down normally.
 
+## Separate check after the jump span correction
+
+On a fifth boot the 192-byte build with the [jump span fix](../tcg/NARROW.md#direct-jump-reach) opened Settings and confirmed a scroll. We ran eight more 12-second drags farther down the list. This time we collected CPU and renderer timings together. We sent all 7,200 moves. There were **zero gaps of at least 50 ms**. The median per-drag p99 was 32.68 ms and the longest interval was 44.75 ms. The translation cache stayed intact through the drags. Shutdown was normal. This run had a shorter app workload and a different warm-up. The earlier cluster remains unexplained.
+
+During the 96 scheduled seconds, the renderer recorded 7,703 first encodes and zero redraws. Of 7,695 complete first-encode intervals, 6,872 exceeded 8,334 µs and 1,198 lasted at least 16,667 µs. We missed the 120 Hz time budget on most intervals. These counters cannot confirm how many unique frames reached a monitor. Per-drag totals also include time waiting for the release reply, which added two presentation calls outside the scheduled windows.
+
+Use the inset command below with `--order 00000000 --stages --activity` in place of `--order 00`. The [drag totals](../frames/narrow-check-drags.csv), [CPU activity](../frames/narrow-check-activity.csv) and [scheduled seconds](../frames/narrow-check-pacing.csv) come from the same recording.
+
 ## How we measured
 
 18 December 2026 · Windows 11 x64 · Ryzen 9 9950X3D · 64 GB · RTX 3080 · NVMe · 144 Hz desktop · iPhone 16 · iOS 27.0.1 · 860 × 1864 at 60 Hz

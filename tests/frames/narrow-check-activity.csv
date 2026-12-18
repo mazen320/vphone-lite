@@ -1,0 +1,9 @@
+run,round,scheduling,gaps_50,threads,moves,excluded_pairs,longest_ack_us,longest_read_us,inside_pairs,inside_covered_us,inside_cycles_per_us,inside_max_thread_cycles_per_us,inside_median_ack_us,inside_p95_ack_us,outside_pairs,outside_covered_us,outside_cycles_per_us,outside_max_thread_cycles_per_us,outside_median_ack_us,outside_p95_ack_us
+nr2s-inset,1,original,0,8,900,1,2156,138,0,,,,,,898,11973061,8870.88,3348.5,762.0,1053
+nr2s-inset,2,original,0,8,900,1,1864,131,0,,,,,,898,11973555,9016.57,3380.59,755.5,1056
+nr2s-inset,3,original,0,8,900,1,1433,154,0,,,,,,898,11973430,8552.87,3297.95,755.0,1080
+nr2s-inset,4,original,0,8,900,1,1336,2214,0,,,,,,898,11973582,8706.94,3296.07,774.0,1010
+nr2s-inset,5,original,0,8,900,2,1738,160,0,,,,,,897,11960118,8408.18,3285.11,754,1106
+nr2s-inset,6,original,0,8,900,1,4508,92,0,,,,,,898,11973684,8574.14,3308.73,751.0,1033
+nr2s-inset,7,original,0,8,900,2,1333,83,0,,,,,,897,11959858,8494.63,3313.7,740,975
+nr2s-inset,8,original,0,8,900,1,1304,84,0,,,,,,898,11973330,8575.18,3258.98,773.0,1043
