@@ -170,6 +170,42 @@ public static class ChecksTest
             Expect(!Checks.PreferLargeCache(measured), "unmeasured processor");
         }
         Expect(Checks.CacheBudget(16, 16000, 40000) == 2048, "16 GiB tier");
+        var constrained = new PcInfo { RamGiB=16, AvailableMiB=11000, CommitFreeMiB=19000 };
+        var automatic = MemoryPlan.Select(constrained, MemoryChoice.Automatic);
+        Expect(automatic.SmallPhone && automatic.CacheMiB == 2048, "16 GiB with less than the 8 GiB phone budget");
+        var explicitEight = MemoryPlan.Select(constrained, MemoryChoice.EightGiB);
+        Expect(!explicitEight.SmallPhone && explicitEight.CacheMiB == 2048, "keep an explicit 8 GiB phone");
+        var original = MemoryPlan.Select(constrained, MemoryChoice.Original);
+        Expect(!original.SmallPhone && original.CacheMiB == 0, "keep upstream defaults");
+        constrained.AvailableMiB = 13824;
+        constrained.CommitFreeMiB = 13824;
+        var exact = MemoryPlan.Select(constrained, MemoryChoice.Automatic);
+        Expect(!exact.SmallPhone, "full phone budget fits exactly");
+        Expect(automatic.Recheck(constrained).SmallPhone, "a launch recheck cannot enlarge the reviewed guest");
+        constrained.CommitFreeMiB--;
+        Expect(exact.Recheck(constrained).SmallPhone, "shrink at launch when commit headroom falls");
+        Expect(!explicitEight.Recheck(constrained).SmallPhone && original.Recheck(constrained).CacheMiB==0,
+            "commit pressure leaves manual choices intact");
+        constrained.AvailableMiB = -1;
+        Expect(!MemoryPlan.Select(constrained, MemoryChoice.Automatic).SmallPhone, "missing RAM reading");
+        constrained.AvailableMiB = 9727;
+        constrained.CommitFreeMiB = -1;
+        Expect(!MemoryPlan.Select(constrained, MemoryChoice.Automatic).SmallPhone, "missing commit reading");
+        constrained.CommitFreeMiB = 16000;
+        var tight = MemoryPlan.Select(constrained, MemoryChoice.Automatic);
+        Expect(tight.SmallPhone && Checks.MemoryAdvice(constrained,tight.CacheMiB,true)!=null,
+            "still warn when even a 4 GiB phone is tight");
+        constrained.RamGiB = 32;
+        Expect(!MemoryPlan.Select(constrained, MemoryChoice.Automatic).SmallPhone,
+            "keep the regular guest on larger PCs");
+        constrained.CacheMiB = 4096;
+        var mid = MemoryPlan.Select(constrained, MemoryChoice.Automatic);
+        constrained.CacheMiB = 6144;
+        Expect(mid.Recheck(constrained).CacheMiB == 4096, "never enlarge reviewed cache");
+        constrained.CacheMiB = 3072;
+        Expect(mid.Recheck(constrained).CacheMiB == 3072, "lower automatic cache at launch");
+        var small = MemoryPlan.Select(constrained, MemoryChoice.FourGiB);
+        Expect(small.SmallPhone && small.CacheMiB == 2048, "manual small phone fixes the code cache");
         Expect(Checks.CacheBudget(24, 22000, 40000) == 4096, "24 GiB tier");
         Expect(Checks.CacheBudget(32, 24000, 40000) == 6144, "32 GiB tier");
         Expect(Checks.CacheBudget(64, 50000, 60000) == 8192, "64 GiB tier");

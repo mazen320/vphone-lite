@@ -22,6 +22,46 @@ namespace Lite
         public int InheritedGuestLimit, LocalGuestLimit;
     }
 
+    internal enum MemoryChoice { Automatic, EightGiB, Original, FourGiB }
+
+    internal sealed class MemoryPlan
+    {
+        readonly MemoryChoice choice;
+        internal readonly bool SmallPhone;
+        internal readonly int CacheMiB;
+
+        MemoryPlan(MemoryChoice choice, bool small, int cache)
+        {
+            this.choice = choice;
+            SmallPhone = small;
+            CacheMiB = small ? 2048 : cache;
+        }
+
+        internal static MemoryPlan Select(PcInfo pc, MemoryChoice choice)
+        {
+            switch (choice) {
+                case MemoryChoice.Automatic:
+                    // Keep 8 GiB whenever it fits. On 16 GB systems the
+                    // upstream code cache is already at its 2 GiB floor.
+                    bool small = pc.RamGiB > 0 && pc.RamGiB <= 16 &&
+                        pc.AvailableMiB >= 0 && pc.CommitFreeMiB >= 0 && Checks.MemoryTight(pc);
+                    return new MemoryPlan(choice, small, pc.CacheMiB);
+                case MemoryChoice.EightGiB: return new MemoryPlan(choice, false, 2048);
+                case MemoryChoice.Original: return new MemoryPlan(choice, false, 0);
+                case MemoryChoice.FourGiB: return new MemoryPlan(choice, true, 2048);
+                default: throw new ArgumentOutOfRangeException("choice");
+            }
+        }
+
+        internal MemoryPlan Recheck(PcInfo pc)
+        {
+            if (choice != MemoryChoice.Automatic) return this;
+            var current = Select(pc, choice);
+            // Do not increase either allocation after review, even on a long download.
+            return new MemoryPlan(choice, SmallPhone || current.SmallPhone, Math.Min(CacheMiB, current.CacheMiB));
+        }
+    }
+
     // Advisory preflight. Inspect on a worker thread. Nothing here boots a distro or edits settings.
     public static class Checks
     {
@@ -81,7 +121,7 @@ namespace Lite
             // A single known limit can justify a warning. Check both before
             // recommending a profile, keeping the full guest whenever it fits.
             if (!smallPhone && pc.AvailableMiB >= 0 && pc.CommitFreeMiB >= 0) {
-                if (!MemoryTight(pc)) return limit + "Try Low memory.";
+                if (!MemoryTight(pc)) return limit + "Try the 8 GiB phone with a 2 GiB cache.";
                 if (!MemoryTight(pc,true)) return limit + "Try the 4 GiB phone (test).";
             }
             return limit + "Close unused apps.";

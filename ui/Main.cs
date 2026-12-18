@@ -38,7 +38,8 @@ namespace Lite {
         Action previous;
         int page;
         string phone, target, build, local;
-        int model, mode;
+        int model;
+        MemoryChoice memoryChoice;
         int graphics;
         bool statistics, localCpu;
         Translator translator;
@@ -300,13 +301,13 @@ namespace Lite {
             KV("Download","78.4 MiB from GitHub");KV("App files","172.3 MiB after local extraction");
             Add(T("The Rust helper verifies the installer and extracts the runtime without running the installer. No Apple software is included.",14,Gray),16);
             if(!rt.Installed) {
-                Primary("Download runtime",()=>Operate("runtime",null,0),"\uE896");
+                Primary("Download runtime",()=>Operate("runtime",null),"\uE896");
                 Add(Btn("Choose a downloaded installer…",()=>{
                     var f=new Microsoft.Win32.OpenFileDialog {Filter="Official vphone-windows installer|*.exe"};
-                    if(f.ShowDialog(Win)==true){ local=f.FileName;Operate("runtime",null,0); }
+                    if(f.ShowDialog(Win)==true){ local=f.FileName;Operate("runtime",null); }
                 }),10);
             } else {
-                Primary("Verify runtime files",()=>Operate("runtime",null,0),"\uE73E");
+                Primary("Verify runtime files",()=>Operate("runtime",null),"\uE73E");
                 Add(Btn("Open runtime folder",()=>Open(rt.Home)),10);
             }
             Add(Btn("Upstream release  ↗",()=>Open("https://github.com/atomsprout/vphone-windows/releases/tag/v"+Runtime.Version)),10);

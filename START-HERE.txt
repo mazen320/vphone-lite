@@ -13,7 +13,12 @@ uses WSL 2, large downloads and substantial disk space. We tested an
 iPhone 16 running iOS 27.0.1 on one Windows 11 PC with an RTX 3080.
 First boot took about 11 minutes. Other PCs can take longer.
 
-Start with Automatic translation cache and Standard graphics.
+Start with Automatic memory and Standard graphics. On a 16 GB PC
+Automatic can select a 4 GiB phone to leave more RAM for Windows.
+Choose the 8 GiB phone if apps reload and you have enough memory.
+
+The display can be black before the Apple logo appears.
+When the phone reports Locked, press Ctrl + H to unlock.
 Use Show frame rates to compare scrolling after setup has finished.
 Shut the phone down from its window before switching settings.
 

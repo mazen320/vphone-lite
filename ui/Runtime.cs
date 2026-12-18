@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace Lite {
+    internal enum LaunchResult { Requested, Reopened }
     internal enum Translator { Original, Compact, CompactBranches, CompactDispatch }
 
     internal sealed class LaunchSettings {
@@ -202,7 +203,12 @@ namespace Lite {
                 (guestLimit==0?"":" -Smp "+guestLimit.ToString(System.Globalization.CultureInfo.InvariantCulture))+
                 (smallPhone?" -Mem 4G":"");
         }
-        internal void StartPhone(string phone,int cache,LaunchSettings session,bool smallPhone=false) {
+        internal static bool ReopenedWindow(string line) {
+            // The pinned script can reopen any previously running phone, even
+            // if the selected folder and the requested settings differ.
+            return line=="vphone-windows is already running; its window was gone and has been opened again.";
+        }
+        internal LaunchResult StartPhone(string phone,int cache,LaunchSettings session,bool smallPhone=false) {
             var error=Checks.CheckPhone(phone);
             if(!String.IsNullOrEmpty(error)) throw new IOException(error);
             // Keep the guest count and launch mask together. Upstream counts
@@ -213,7 +219,11 @@ namespace Lite {
             string args=StartArgs(phone,session.Safe,limit,smallPhone);
             if(smallPhone)cache=2048;
             if(session.Native) args+=" -Qemu "+Quote(NativePath());
-            Run(PowerShell,args,Home,cache,delegate{},session,mask);
+            int reopened=0;
+            Run(PowerShell,args,Home,cache,line=>{
+                if(ReopenedWindow(line)) Interlocked.Exchange(ref reopened,1);
+            },session,mask);
+            return Volatile.Read(ref reopened)==1 ? LaunchResult.Reopened : LaunchResult.Requested;
         }
         internal void CreatePhone(string target,string id,string build,Action<string> line) {
             var script=Path.Combine(App,@"maker\New-Phone.ps1");

@@ -22,10 +22,10 @@ namespace Lite {
             warning=Checks.MemoryAdvice(pc,2048,false);
             Expect(warning.Contains("RAM") && warning.Contains("Close unused apps"),"Unknown commit cannot confirm a smaller profile");
             pc.AvailableMiB=13824; pc.CommitFreeMiB=18000;
-            Expect(Checks.MemoryAdvice(pc,pc.CacheMiB,false).Contains("Low memory"),"Keep 8 GiB when a smaller cache fits");
+            Expect(Checks.MemoryAdvice(pc,pc.CacheMiB,false).Contains("8 GiB phone with a 2 GiB cache"),"Keep 8 GiB when a smaller cache fits");
             Expect(Checks.MemoryAdvice(pc,2048,false)==null,"Low memory profile fits exactly");
             pc.AvailableMiB=18000;
-            Expect(Checks.MemoryAdvice(pc,pc.CacheMiB,false)==null && Checks.MemoryAdvice(pc,0,false).Contains("Low memory"),
+            Expect(Checks.MemoryAdvice(pc,pc.CacheMiB,false)==null && Checks.MemoryAdvice(pc,0,false).Contains("8 GiB phone with a 2 GiB cache"),
                 "Original and Automatic have different cache estimates");
             pc.CommitFreeMiB=9728;
             warning=Checks.MemoryAdvice(pc,2048,false);
@@ -53,8 +53,12 @@ namespace Lite {
                 Environment.SetEnvironmentVariable("APPDATA",rt.Root);
                 Environment.SetEnvironmentVariable("LITE_TEST_CAPTURE",capture);
                 var exe=System.Reflection.Assembly.GetExecutingAssembly().Location;
-                var args=rt.StartArgs(folder,true,4,true)+" -NoBar -Qemu "+Runtime.Quote(exe);
-                Runtime.Run(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),args,rt.Home,2048,delegate{},new LaunchSettings(2,true));
+                var pc=new PcInfo {RamGiB=16,AvailableMiB=14000,CommitFreeMiB=24000};
+                var reviewed=MemoryPlan.Select(pc,MemoryChoice.Automatic);
+                pc.AvailableMiB=11000;
+                var final=reviewed.Recheck(pc);
+                var args=rt.StartArgs(folder,true,4,final.SmallPhone)+" -NoBar -Qemu "+Runtime.Quote(exe);
+                Runtime.Run(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),args,rt.Home,final.CacheMiB,delegate{},new LaunchSettings(2,true));
                 Expect(SpinWait.SpinUntil(()=>File.Exists(capture),10000),"Missing QEMU command capture");
                 string[] lines=File.ReadAllLines(capture);
                 Expect(lines.Contains("tcg,tb-size=2048"),"Cache size did not reach the launch command");
@@ -212,6 +216,9 @@ namespace Lite {
                 Render(l,"launch-restricted",932,645);
                 var body=(StackPanel)l.Win.FindName("Body");
                 CheckMemoryAdvice();
+                Expect(Runtime.ReopenedWindow("vphone-windows is already running; its window was gone and has been opened again.") &&
+                    !Runtime.ReopenedWindow("vphone-windows is already running. Stop it with the Shut down button.") &&
+                    !Runtime.ReopenedWindow(""),"Distinguish a recovered window from a fresh launch or failure");
                 var notice=(ContentControl)l.Win.FindName("LaunchNotice");
                 Func<string> memoryWarning=()=>{
                     var banner=notice.Content as Border;
@@ -221,21 +228,36 @@ namespace Lite {
                 pc.RamGiB=16; pc.AvailableMiB=12000; pc.CommitFreeMiB=22000; pc.CacheMiB=2048;
                 l.ShowReady(@"D:\Phones\iPhone 16",pc,18L<<30);
                 Render(l,"launch-low-memory",932,645);
-                Expect(memoryWarning().Contains("RAM") && memoryWarning().Contains("4 GiB phone"),"Low physical memory advice missing");
+                Expect(memoryWarning()=="","Automatic small phone should fit");
+                Func<bool> fourGiB=()=>body.Children.OfType<Border>().Select(b=>b.Child).OfType<DockPanel>()
+                    .SelectMany(row=>row.Children.OfType<TextBlock>()).Any(t=>t.Text.StartsWith("4 GiB RAM"));
+                Expect(fourGiB(),"Automatic must disclose a smaller phone before launch");
                 var action=(ContentControl)l.Win.FindName("Primary");
-                Expect(((Button)action.Content).IsEnabled,"Memory warning blocked launch");
                 var choices=body.Children.OfType<DockPanel>().SelectMany(row=>row.Children.OfType<ComboBox>()).ToArray();
                 Expect(choices.Length==(rt.HasNative?3:2),"CPU selector availability");
-                Expect(choices[0].SelectedIndex==0,"Advice changed the selected profile");
+                Expect(choices[0].SelectedIndex==0 && choices[0].SelectedItem.ToString().Contains("4 GiB"),
+                    "Automatic should display the adjusted size");
                 choices[0].SelectedIndex=1;
-                Expect(memoryWarning().Contains("4 GiB phone"),"Low memory cannot lower an existing 2 GiB cache");
+                Expect(!fourGiB() && memoryWarning().Contains("4 GiB phone"),"Keep an explicit 8 GiB guest and advise on the smaller phone");
                 choices[0].SelectedIndex=3;
                 Expect(memoryWarning()=="","Stale warning after selecting smaller phone");
-                Expect(body.Children.OfType<Border>().Select(b=>b.Child).OfType<DockPanel>()
-                    .SelectMany(row=>row.Children.OfType<TextBlock>()).Any(t=>t.Text.StartsWith("4 GiB RAM")),"Stale phone memory");
+                Expect(fourGiB(),"Stale phone memory");
                 Render(l,"launch-four-gib",932,645);
                 choices[0].SelectedIndex=0;
-                Expect(memoryWarning().Contains("4 GiB phone"),"Missing warning after returning to Automatic");
+                Expect(fourGiB() && memoryWarning()=="","Returning to Automatic should restore the smaller size");
+                pc.AvailableMiB=9000;
+                l.ShowReady(@"D:\Phones\iPhone 16",pc,18L<<30);
+                Expect(fourGiB() && memoryWarning().Contains("Close unused apps"),"Warn even on a smaller guest when necessary");
+                Expect(((Button)action.Content).IsEnabled,"Memory warning blocked launch");
+                var warned=body.Children.OfType<DockPanel>().SelectMany(row=>row.Children.OfType<ComboBox>()).First();
+                var help=System.Windows.Automation.AutomationProperties.GetHelpText(warned);
+                Expect(help.Contains("Available RAM") && help.Contains("Windows commit") && help.Contains("Close unused apps"),
+                    "Memory warning and readings missing from accessible help");
+                Render(l,"launch-very-low",710,475);
+                pc.RamGiB=32; pc.AvailableMiB=12000;
+                l.ShowReady(@"D:\Phones\iPhone 16",pc,18L<<30);
+                Expect(!fourGiB() && memoryWarning().Contains("4 GiB phone"),"Larger PCs retain the usual guest and warning");
+                choices=body.Children.OfType<DockPanel>().SelectMany(row=>row.Children.OfType<ComboBox>()).ToArray();
                 if(rt.HasNative){
                     var cpu=choices[1]; var graphics=choices[2];
                     Expect(cpu.SelectedIndex==0,"Start on original translator");

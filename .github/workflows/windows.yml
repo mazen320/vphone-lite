@@ -38,6 +38,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/phone/test_launches.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tests/phone/test_boot_state.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/frames/test_hid.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/phone/test_tap.py -v

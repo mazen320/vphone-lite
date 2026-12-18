@@ -125,6 +125,18 @@ The Windows x64 probe publishes counts and elapsed performance-counter ticks per
 
 The same mapping records application CPU time spent in the mode 2 TLB flush barrier after the local flush. `barrier_ms` sums elapsed time through the wait, any queued work, and scheduling a fallback when necessary. It excludes execution of that later fallback. `busiest_barrier_ms` is the largest per-CPU sum. `empty_polls` and `queued_polls` describe the queue immediately before the existing work drain. It can change before the drain locks it. The diagnostic observes every poll without changing synchronization. Interpret zero counts as no measured activity, and verify the barrier mode separately.
 
+## Confirm which emulator ran
+
+Use a fresh boot per arm when comparing the unmodified upstream runtime with the Lite package. Keep the same host, VM, graphics settings and instrumentation. Alternate the boot order. Run this check outside timed sections because hashing the executable and reading JIT statistics take time.
+
+```powershell
+python -B tests/phone/boot_state.py --vm 'F:\TestPhone' --checkout .build/vphone-windows --expect stock --out .build/stock-end.json
+```
+
+After shutting down that boot and running the Lite tests, use `--expect lite` and a new filename. The tool checks the original or stripped executable against the pins in the Rust engine, rechecks the live session, and reports guest memory, application CPUs, SEP, translation buffer size and actual CPU mask. It rejects multiple Windows processor groups. It describes the process at the time of the check. It cannot prove earlier scheduling, individual thread placement, launcher version or performance.
+
+For both launches, keep the inherited process mask by using all zeros in `--order`. In the tap and scrolling exports, `original` means the test left the launcher's settings in place. The two process masks can differ. Review them in the boot reports. A mixed sequence like `0110` answers a separate question about changing CPU placement after boot.
+
 ## Check memory on a 16 GB PC
 
 This test only observes the Windows host and the running emulator. It needs Python on Windows, a running phone and a writable output directory. It works with the normal launcher and needs no profiling layer, upstream checkout or administrator access. It sends no input, opens no apps and leaves the phone running. The CSV contains numbers only. Keep it local unless you choose to share it.

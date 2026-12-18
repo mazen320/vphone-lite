@@ -35,7 +35,8 @@ namespace Lite {
             KV("Processor",info.Cpu);
             KV("Graphics",info.Gpu);
             KV("Memory",Capacity(info.RamGiB)+(info.AvailableMiB<0?"":String.Format("   ·   {0:0.0} GiB available",info.AvailableMiB/1024.0)));
-            KV("Code cache",Capacity(info.CacheMiB/1024)+"   ·   Automatic");
+            var plan=MemoryPlan.Select(info,MemoryChoice.Automatic);
+            KV("Automatic",(plan.SmallPhone?"4 GiB phone (test)":"8 GiB phone")+"   ·   "+plan.CacheMiB/1024+" GiB cache");
             KV("Free space",Capacity(info.FreeGiB)+" on "+Path.GetPathRoot(target??rt.Root));
             KV("Builder",info.Wsl);
             Notice(info);
@@ -114,7 +115,7 @@ namespace Lite {
             Add(T("Setup downloads about "+gb+" GB from Apple, plus Ubuntu, tools"+(rt.Installed?".":" and the 78.4 MiB runtime.")+" It creates a dedicated WSL 2 environment.",13,Gray),14);
             var start=Primary("Start setup",()=>{
                 Save("setup",current,builder,model.ToString());target=current;build=builder;
-                Operate("make",target,0);
+                Operate("make",target);
             },"\uE896");
             start.IsEnabled=pc.RamGiB<0 || pc.RamGiB>=16;
             if(target!=null || build!=null && !File.Exists(Setting("builder"))) Add(Btn("Reset selection",()=>{target=null;build=null;model=0;Save("setup");LoadChoices();Home();}),8);
@@ -151,11 +152,12 @@ namespace Lite {
                 (bytes<0?"":String.Format("   ·   {0:0.0} GiB on disk",bytes/1073741824.0));
             var phoneInfo=KV("Phone","");
             KV("Graphics",pc.Gpu);
+            var automatic=MemoryPlan.Select(pc,MemoryChoice.Automatic);
             var profile=LaunchChoice("Memory profile",new []{
-                "Automatic   ·   Up to "+pc.CacheMiB/1024+" GiB cache",
-                "Low memory   ·   2 GiB cache","Original   ·   Let vphone choose",
-                "4 GiB phone   ·   2 GiB cache (test)"},mode,14);
-            profile.ToolTip="The test profile gives iOS half the usual memory. Some apps may close sooner. Change profiles after shutdown.";
+                automatic.SmallPhone?"Automatic   ·   4 GiB phone (test)":"Automatic   ·   Up to "+automatic.CacheMiB/1024+" GiB cache",
+                "8 GiB phone   ·   2 GiB cache","Original   ·   Let vphone choose",
+                "4 GiB phone   ·   2 GiB cache (test)"},(int)memoryChoice,14);
+            const string profileHint="On a 16 GB PC, Automatic can reduce phone memory before launch. Apps may reload sooner with 4 GiB.";
             CheckBox locality=null;
             ComboBox cpu=null;
             if(pc.LargeCacheMask!=0) {
@@ -175,7 +177,8 @@ namespace Lite {
                     "Compact   ·   Test call cache"},(int)translator,10);
                 cpu.ToolTip="Compact uses smaller records for translated code. The call cache also remembers recent branch destinations. All compact modes are experimental.";
                 cpu.IsEnabled=graphics!=2;
-            } else Add(T("A smaller cache saves memory and can slow app switching.",13,Gray),7);
+            }
+            var memoryHint=rt.HasNative?null:Add(T("",13,Gray),7);
             var renderer=LaunchChoice("Graphics mode",new []{
                 "Standard   ·   Device defaults",
                 "Extended cache   ·   Reuse more",
@@ -205,29 +208,41 @@ namespace Lite {
             };
             var check=Add(new CheckBox{Content="Show frame rates in this launcher",IsChecked=statistics,VerticalContentAlignment=VerticalAlignment.Center},14);
             check.Click+=(s,e)=>statistics=check.IsChecked==true;
-            Func<int> cache=()=>mode==2?0:mode==0?pc.CacheMiB:2048;
+            MemoryPlan plan=null;
             var warning=MessageBar("",true);
             warning.Margin=new Thickness(0,0,0,12);
             launchNotice.Content=warning;
             Func<int,string> displayMemory=mib=>mib<0?"Unknown":mib.ToString("N0")+" MiB";
             Action updateMemory=()=>{
-                phoneInfo.Text=(mode==3?"4":"8")+" GiB RAM"+details;
-                string advice=Checks.MemoryAdvice(pc,cache(),mode==3);
+                plan=MemoryPlan.Select(pc,memoryChoice);
+                if(memoryHint!=null) memoryHint.Text=plan.SmallPhone?
+                    "A 4 GiB phone leaves more RAM for Windows. Apps may reload sooner.":
+                    "A smaller cache saves memory and can slow app switching.";
+                phoneInfo.Text=(plan.SmallPhone?"4":"8")+" GiB RAM"+details;
+                string advice=Checks.MemoryAdvice(pc,plan.CacheMiB,plan.SmallPhone);
                 ((TextBlock)warning.Child).Text=advice??"";
-                warning.ToolTip="Estimated launch budget    "+displayMemory(Checks.ProfileEstimateMiB(pc,cache(),mode==3))+
+                string readings="Estimated launch budget    "+displayMemory(Checks.ProfileEstimateMiB(pc,plan.CacheMiB,plan.SmallPhone))+
                     "\nAvailable RAM    "+displayMemory(pc.AvailableMiB)+
                     "\nWindows commit headroom    "+displayMemory(pc.CommitFreeMiB)+
                     "\n\nCommit headroom is the memory Windows can still reserve\nacross RAM and the paging file. Both readings can change.";
+                warning.ToolTip=readings;
+                profile.ToolTip=profileHint+"\n\n"+readings;
+                AutomationProperties.SetHelpText(profile,(advice==null?"":advice+" ")+profileHint+"\n"+readings);
                 warning.Visibility=advice!=null?Visibility.Visible:Visibility.Collapsed;
+            };
+            profile.PreviewKeyDown+=(s,e)=>{
+                if(e.Key!=System.Windows.Input.Key.F1)return;
+                e.Handled=true;
+                Alert(AutomationProperties.GetHelpText(profile));
             };
             profile.SelectionChanged+=(s,e)=>{
                 if(profile.SelectedIndex<0)return;
-                mode=profile.SelectedIndex;
+                memoryChoice=(MemoryChoice)profile.SelectedIndex;
                 updateMemory();
             };
             updateMemory();
             Primary(rt.Installed?"Launch phone":"Download (78.4 MiB) and launch",()=>
-                Operate("launch",path,cache()),"\uE768");
+                Operate("launch",path,plan),"\uE768");
         }
     }
 }

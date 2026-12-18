@@ -2,7 +2,7 @@
 
 17 December 2026 · Windows 11 x64 · Ryzen 9 9950X3D · 64 GB · RTX 3080 · driver 32.0.16.2124 · 144 Hz desktop · Kingston NVMe · iPhone 16 · iOS 27.0.1 · vphone-windows 0.5.50
 
-**Try the 4 GiB profile if Windows is short of memory.** In one boot per configuration with the same upstream emulator, the peak resident working set through the end of testing was 15,379 MiB with an 8 GiB phone and 4 GiB code cache, and 8,498 MiB with a 4 GiB phone and 2 GiB cache. Both settings changed. Background load varied too. This is evidence that the small profile can complete a short test, with no guarantee of a particular saving. Choose Automatic if apps reload or scrolling becomes less smooth.
+**Try the 4 GiB profile if Windows is short of memory.** In one boot per configuration with the same upstream emulator, the peak resident working set through the end of testing was 15,379 MiB with an 8 GiB phone and 4 GiB code cache, and 8,498 MiB with a 4 GiB phone and 2 GiB cache. Both settings changed. Background load varied too. This is evidence that the small profile can complete a short test, with no guarantee of a particular saving. If apps reload or scrolling becomes less smooth, use the explicit 8 GiB phone with a 2 GiB cache when Windows has enough free memory. Automatic can select the smaller phone again on a 16 GB PC.
 
 ## Exploratory boots
 

@@ -81,9 +81,11 @@ namespace Lite {
                 else secondary.Text="Please keep this window open.";
             });
         }
-        internal async void Operate(string operation,string folder,int cache) {
+        internal async void Operate(string operation,string folder,MemoryPlan plan=null) {
             if(busy) return;
-            bool smallPhone=operation=="launch" && mode==3;
+            bool smallPhone=false;
+            var launch=LaunchResult.Requested;
+            int cache=0;
             string installer=local;local=null;
             busy=true;making=false;
             cancellation=new CancellationTokenSource();
@@ -118,13 +120,15 @@ namespace Lite {
                     // Never exceed the amount shown on the review screen.
                     var memory=new PcInfo();
                     Checks.UpdateMemory(memory);
-                    if(cache>2048) cache=Math.Min(cache,memory.CacheMiB);
+                    plan=plan.Recheck(memory);
+                    smallPhone=plan.SmallPhone;
+                    cache=plan.CacheMiB;
                     memoryAdvice=Checks.MemoryAdvice(memory,cache,smallPhone);
                     if(memoryAdvice!=null) Banner(memoryAdvice,true);
                     var session=new LaunchSettings(graphics,statistics,translator,rt.HasNative,localCpu);
-                    await Task.Run(()=>rt.StartPhone(folder,cache,session,smallPhone));
+                    launch=await Task.Run(()=>rt.StartPhone(folder,cache,session,smallPhone));
                 }
-                if(operation!="runtime")RememberPhone(folder);
+                if(operation!="runtime" && launch!=LaunchResult.Reopened)RememberPhone(folder);
             } catch(Exception ex) { error=ex; }
             finally {timer.Stop();busy=false;making=false;cancellation.Dispose();cancellation=null;}
             if(error!=null) {
@@ -145,12 +149,19 @@ namespace Lite {
                 Space(14);KV("App files","172.3 MiB"); KV("Upstream","vphone-windows "+Runtime.Version);
                 Add(Btn("Continue",Home,true),22);return;
             }
-            Header("PHONE SESSION","Launch requested","The phone opens in its own window. Its first boot can take several minutes. You can close this launcher.",Home);
+            if(launch==LaunchResult.Reopened) {
+                Header("PHONE SESSION","Window reopened",
+                    "A phone was already running. It kept its existing settings. Shut it down first to switch phones or apply changes.",Home);
+                KV("Home or unlock","Ctrl + H");
+                Add(Btn("Back to phones",Home,true),16);
+                return;
+            }
+            Header("PHONE SESSION","Launch requested","The phone window may be black before the Apple logo appears. First startup can take several minutes.",Home);
             if(memoryAdvice!=null) Banner(memoryAdvice,true);
             if(statistics) SessionStats(folder);
-            Space(14);KV("Phone memory",smallPhone?"4 GiB (experimental)":"8 GiB");
-            KV("Translation cache",cache>0?cache/1024+" GiB":"Original");
-            KV("Home screen","Ctrl + H"); KV("Pause or resume","Ctrl + P");KV("Lock or wake","Ctrl + L");
+            Space(14);KV("Requested RAM",smallPhone?"4 GiB (experimental)":"8 GiB");
+            KV("Requested cache",cache>0?cache/1024+" GiB":"Original");
+            KV("Home or unlock","Ctrl + H"); KV("Pause or resume","Ctrl + P");KV("Lock or wake","Ctrl + L");
             Banner("Use Phone → Shut down in the phone window before restarting your PC.");
             Add(Btn("Open phone folder",()=>Open(folder)),16);
         }
