@@ -1,0 +1,127 @@
+diff --git a/target/arm/tcg/translate.h b/target/arm/tcg/translate.h
+--- a/target/arm/tcg/translate.h
++++ b/target/arm/tcg/translate.h
+@@ -10,6 +10,13 @@
+ #include "internals.h"
+ #include "cpu-features.h"
+ 
++/* Retrying translation would also replay translation callbacks. */
++#if defined(TARGET_AARCH64) && defined(VPHONE_LITE_COMPACT_TB) && \
++    !defined(CONFIG_USER_ONLY) && !defined(CONFIG_PLUGIN)
++#define VPHONE_LITE_RETRY_LINKS 1
++extern bool lite_a64_linked_exits;
++#endif
++
+ /* internal defines */
+ 
+ /*
+@@ -32,6 +39,8 @@
+     /* vphone-linux VPHONE_LONG_TB: side exits, emitted after the TB's end. */
+     int vphone_nside;
+     unsigned lite_used_exits;
++    bool lite_slot_overflow;
++    bool lite_retry_three;
+     /* vphone-linux VPHONE_FLAGS: the last compare, for conditions after it. */
+     enum { VPHONE_CC_NONE, VPHONE_CC_SUB, VPHONE_CC_LOGIC } vphone_cc;
+     bool vphone_cc_sf;
+diff --git a/target/arm/tcg/translate-a64.c b/target/arm/tcg/translate-a64.c
+--- a/target/arm/tcg/translate-a64.c
++++ b/target/arm/tcg/translate-a64.c
+@@ -105,6 +105,13 @@
+ #ifndef CONFIG_USER_ONLY
+     extern int lite_a64_reported_limit;
+     lite_a64_reported_limit = vphone_side_limit;
++#ifdef VPHONE_LITE_RETRY_LINKS
++    const char *linked = getenv("VPHONE_LITE_LINKED_EXITS");
++
++    /* Only the exact LONG_TB=3, SIDE_EXITS=5 combination selects five. */
++    lite_a64_linked_exits = vphone_side_limit == 5 && linked &&
++                            !strcmp(linked, "1");
++#endif
+ #endif
+ #endif
+ 
+@@ -2495,7 +2502,7 @@
+         (tb_cflags(s->base.tb) & (CF_USE_ICOUNT | CF_NO_GOTO_TB | CF_COUNT_MASK))) {
+         return 0;
+     }
+-    return vphone_side_limit;
++    return s->lite_retry_three ? TB_JMP_SIDE_SLOTS : vphone_side_limit;
+ }
+ 
+ /* A conditional branch to pc_curr + @diff: may the TB go on after it? */
+@@ -2590,6 +2597,15 @@
+             /* Recompute the target from this edge's saved PC. Avoid the
+              * terminal instruction's return stack and indirect cache. */
+             gen_a64_update_pc(s, s->vphone_side[i].diff);
++#ifdef VPHONE_LITE_RETRY_LINKS
++            /* An unchecked cross-page branch needs a lookup even with a
++             * free slot. Retry only if this edge could have been linked. */
++            if (lite_a64_linked_exits &&
++                (use_goto_tb(s, s->pc_save) ||
++                 ((tb_cflags(s->base.tb) & CF_PCREL) && vphone_xpage_links()))) {
++                s->lite_slot_overflow = true;
++            }
++#endif
+             vphone_gen_lookup_stat(s, 0);
+             tcg_gen_lookup_and_goto_ptr();
+             s->base.is_jmp = DISAS_NORETURN;
+diff --git a/target/arm/tcg/translate.c b/target/arm/tcg/translate.c
+--- a/target/arm/tcg/translate.c
++++ b/target/arm/tcg/translate.c
+@@ -6785,6 +6785,9 @@
+     DisasContext dc = { };
+     const TranslatorOps *ops = &arm_translator_ops;
+     CPUARMTBFlags tb_flags = arm_tbflags_from_tb(tb);
++#ifdef VPHONE_LITE_RETRY_LINKS
++    int original_max = *max_insns;
++#endif
+ 
+     if (EX_TBFLAG_AM32(tb_flags, THUMB)) {
+         ops = &thumb_translator_ops;
+@@ -6796,4 +6799,24 @@
+ #endif
+ 
+     translator_loop(cpu, tb, max_insns, pc, host_pc, ops, &dc.base);
+-}
++#ifdef VPHONE_LITE_RETRY_LINKS
++    if (unlikely(dc.lite_slot_overflow) && ops == &aarch64_translator_ops &&
++        host_pc && tb_page_addr0(tb) != -1 && tb_page_addr1(tb) == -1 &&
++        !dc.base.fake_insn && !dc.base.record_len &&
++        !(tb_cflags(tb) & (CF_MEMI_ONLY | CF_NOIRQ | CF_NO_GOTO_PTR |
++                           CF_SINGLE_STEP | CF_BP_PAGE)) &&
++        !qemu_loglevel_mask(CPU_LOG_TB_IN_ASM)) {
++        /*
++         * Only IR exists so far. Keep the locked RAM page, TB and code
++         * allocation. Discard every temporary and label from the first
++         * pass. translator_loop updates *max_insns as it decodes, so the
++         * retry must start with the caller's original instruction budget.
++         * Its three side exits have dedicated slots. Never retry twice.
++         */
++        tcg_func_start(tcg_ctx);
++        *max_insns = original_max;
++        dc = (DisasContext){ .lite_retry_three = true };
++        translator_loop(cpu, tb, max_insns, pc, host_pc, ops, &dc.base);
++    }
++#endif
++}
+diff --git a/accel/tcg/tcg-stats.c b/accel/tcg/tcg-stats.c
+--- a/accel/tcg/tcg-stats.c
++++ b/accel/tcg/tcg-stats.c
+@@ -23,6 +23,7 @@
+ #ifdef VPHONE_LITE_COMPACT_TB
+ /* Set before worker startup by the AArch64 translator, if present. */
+ int lite_a64_reported_limit = -1;
++bool lite_a64_linked_exits;
+ #endif
+ 
+ static void dump_drift_info(GString *buf)
+@@ -192,6 +193,8 @@
+                            ROUND_UP(sizeof(TranslationBlock), qemu_icache_linesize));
+     if (lite_a64_reported_limit >= 0) {
+         g_string_append_printf(buf, "Lite side limit     %d\n", lite_a64_reported_limit);
++        g_string_append_printf(buf, "Lite linked exits   %d\n",
++                               lite_a64_linked_exits);
+     }
+ #endif
+     g_string_append_printf(buf, "TB avg target size  %zu max=%zu bytes\n",

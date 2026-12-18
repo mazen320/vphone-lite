@@ -1,0 +1,392 @@
+{
+  "cpu": "cortex-a76",
+  "profiles": {
+    "stock": {
+      "VPHONE_LONG_TB": "3"
+    },
+    "side4": {
+      "VPHONE_LONG_TB": "3",
+      "VPHONE_LITE_SIDE_EXITS": "4"
+    },
+    "side5": {
+      "VPHONE_LONG_TB": "3",
+      "VPHONE_LITE_SIDE_EXITS": "5"
+    },
+    "linked5": {
+      "VPHONE_LONG_TB": "3",
+      "VPHONE_LITE_SIDE_EXITS": "5",
+      "VPHONE_LITE_LINKED_EXITS": "1"
+    }
+  },
+  "samples": 4,
+  "rounds": 8,
+  "cases": 168,
+  "loops": 2097161,
+  "checksums": {
+    "guards_4": 62669040,
+    "guards_5": 114893240,
+    "frequent_5": 100925879,
+    "call_rare": 114893240,
+    "call_frequent": 100925879
+  },
+  "results": [
+    {
+      "profile": "stock",
+      "round": 1,
+      "medians_ms": {
+        "guards_4": 8.147504,
+        "guards_5": 9.584392000000001,
+        "frequent_5": 9.405000000000001,
+        "call_rare": 12.913808,
+        "call_frequent": 13.424648
+      }
+    },
+    {
+      "profile": "side4",
+      "round": 1,
+      "medians_ms": {
+        "guards_4": 7.782304,
+        "guards_5": 9.821207999999999,
+        "frequent_5": 10.944744,
+        "call_rare": 13.176696,
+        "call_frequent": 14.491544000000001
+      }
+    },
+    {
+      "profile": "side5",
+      "round": 1,
+      "medians_ms": {
+        "guards_4": 7.719096,
+        "guards_5": 9.625,
+        "frequent_5": 13.292752,
+        "call_rare": 12.604592,
+        "call_frequent": 12.630208
+      }
+    },
+    {
+      "profile": "linked5",
+      "round": 1,
+      "medians_ms": {
+        "guards_4": 8.265896,
+        "guards_5": 9.70776,
+        "frequent_5": 9.529896,
+        "call_rare": 12.554008,
+        "call_frequent": 13.384447999999999
+      }
+    },
+    {
+      "profile": "linked5",
+      "round": 2,
+      "medians_ms": {
+        "guards_4": 8.3798,
+        "guards_5": 9.777504,
+        "frequent_5": 9.679152,
+        "call_rare": 12.807943999999999,
+        "call_frequent": 13.537144
+      }
+    },
+    {
+      "profile": "side5",
+      "round": 2,
+      "medians_ms": {
+        "guards_4": 7.706704,
+        "guards_5": 9.121248000000001,
+        "frequent_5": 12.066504,
+        "call_rare": 12.434248,
+        "call_frequent": 12.481743999999999
+      }
+    },
+    {
+      "profile": "side4",
+      "round": 2,
+      "medians_ms": {
+        "guards_4": 7.690504000000001,
+        "guards_5": 9.715896,
+        "frequent_5": 10.868656,
+        "call_rare": 13.076408,
+        "call_frequent": 14.367304
+      }
+    },
+    {
+      "profile": "stock",
+      "round": 2,
+      "medians_ms": {
+        "guards_4": 8.1836,
+        "guards_5": 9.551696,
+        "frequent_5": 9.316448,
+        "call_rare": 12.856304,
+        "call_frequent": 13.377752000000001
+      }
+    },
+    {
+      "profile": "side4",
+      "round": 3,
+      "medians_ms": {
+        "guards_4": 8.083696,
+        "guards_5": 10.332448,
+        "frequent_5": 11.428944,
+        "call_rare": 13.808408,
+        "call_frequent": 15.3222
+      }
+    },
+    {
+      "profile": "side5",
+      "round": 3,
+      "medians_ms": {
+        "guards_4": 7.915352,
+        "guards_5": 9.363,
+        "frequent_5": 12.529944,
+        "call_rare": 13.220704,
+        "call_frequent": 13.0984
+      }
+    },
+    {
+      "profile": "linked5",
+      "round": 3,
+      "medians_ms": {
+        "guards_4": 8.717896,
+        "guards_5": 10.135752,
+        "frequent_5": 9.8366,
+        "call_rare": 12.909448000000001,
+        "call_frequent": 13.226408
+      }
+    },
+    {
+      "profile": "stock",
+      "round": 3,
+      "medians_ms": {
+        "guards_4": 8.495248,
+        "guards_5": 10.168047999999999,
+        "frequent_5": 9.545752,
+        "call_rare": 13.379296,
+        "call_frequent": 13.811039999999998
+      }
+    },
+    {
+      "profile": "stock",
+      "round": 4,
+      "medians_ms": {
+        "guards_4": 8.133696,
+        "guards_5": 9.567952,
+        "frequent_5": 9.358951999999999,
+        "call_rare": 13.1196,
+        "call_frequent": 14.573048
+      }
+    },
+    {
+      "profile": "linked5",
+      "round": 4,
+      "medians_ms": {
+        "guards_4": 8.152648,
+        "guards_5": 9.567496,
+        "frequent_5": 9.435648,
+        "call_rare": 12.420248,
+        "call_frequent": 13.192192
+      }
+    },
+    {
+      "profile": "side5",
+      "round": 4,
+      "medians_ms": {
+        "guards_4": 7.737096,
+        "guards_5": 9.168144,
+        "frequent_5": 11.889696,
+        "call_rare": 12.526048,
+        "call_frequent": 12.548
+      }
+    },
+    {
+      "profile": "side4",
+      "round": 4,
+      "medians_ms": {
+        "guards_4": 7.74516,
+        "guards_5": 9.785495999999998,
+        "frequent_5": 10.816304,
+        "call_rare": 13.098151999999999,
+        "call_frequent": 14.381848
+      }
+    },
+    {
+      "profile": "side5",
+      "round": 5,
+      "medians_ms": {
+        "guards_4": 7.999751999999999,
+        "guards_5": 9.437208,
+        "frequent_5": 12.461952,
+        "call_rare": 13.183408,
+        "call_frequent": 13.3048
+      }
+    },
+    {
+      "profile": "linked5",
+      "round": 5,
+      "medians_ms": {
+        "guards_4": 8.381096,
+        "guards_5": 9.870648,
+        "frequent_5": 9.604896,
+        "call_rare": 12.794744,
+        "call_frequent": 13.833400000000001
+      }
+    },
+    {
+      "profile": "stock",
+      "round": 5,
+      "medians_ms": {
+        "guards_4": 8.505648,
+        "guards_5": 9.9134,
+        "frequent_5": 9.767304,
+        "call_rare": 13.661896,
+        "call_frequent": 14.078392000000001
+      }
+    },
+    {
+      "profile": "side4",
+      "round": 5,
+      "medians_ms": {
+        "guards_4": 7.7172,
+        "guards_5": 9.753152,
+        "frequent_5": 10.816648,
+        "call_rare": 13.066896,
+        "call_frequent": 14.382456000000001
+      }
+    },
+    {
+      "profile": "side4",
+      "round": 6,
+      "medians_ms": {
+        "guards_4": 7.942144000000001,
+        "guards_5": 9.999048,
+        "frequent_5": 11.220544,
+        "call_rare": 13.6074,
+        "call_frequent": 15.111952
+      }
+    },
+    {
+      "profile": "stock",
+      "round": 6,
+      "medians_ms": {
+        "guards_4": 8.280648,
+        "guards_5": 9.689551999999999,
+        "frequent_5": 9.551400000000001,
+        "call_rare": 12.890696,
+        "call_frequent": 13.370048
+      }
+    },
+    {
+      "profile": "linked5",
+      "round": 6,
+      "medians_ms": {
+        "guards_4": 8.524352,
+        "guards_5": 9.918152,
+        "frequent_5": 9.8128,
+        "call_rare": 13.100296,
+        "call_frequent": 13.930744
+      }
+    },
+    {
+      "profile": "side5",
+      "round": 6,
+      "medians_ms": {
+        "guards_4": 7.729792,
+        "guards_5": 9.148,
+        "frequent_5": 11.895,
+        "call_rare": 12.441248,
+        "call_frequent": 12.527951999999999
+      }
+    },
+    {
+      "profile": "linked5",
+      "round": 7,
+      "medians_ms": {
+        "guards_4": 8.184448,
+        "guards_5": 9.623456000000001,
+        "frequent_5": 9.394256,
+        "call_rare": 12.468896,
+        "call_frequent": 13.262248
+      }
+    },
+    {
+      "profile": "stock",
+      "round": 7,
+      "medians_ms": {
+        "guards_4": 8.167544,
+        "guards_5": 9.591248,
+        "frequent_5": 9.363144,
+        "call_rare": 12.907544000000001,
+        "call_frequent": 13.602896000000001
+      }
+    },
+    {
+      "profile": "side4",
+      "round": 7,
+      "medians_ms": {
+        "guards_4": 7.74,
+        "guards_5": 9.758848,
+        "frequent_5": 10.847408,
+        "call_rare": 13.106055999999999,
+        "call_frequent": 14.384696
+      }
+    },
+    {
+      "profile": "side5",
+      "round": 7,
+      "medians_ms": {
+        "guards_4": 8.123456000000001,
+        "guards_5": 9.2706,
+        "frequent_5": 12.152904,
+        "call_rare": 12.816296000000001,
+        "call_frequent": 12.892544000000001
+      }
+    },
+    {
+      "profile": "side5",
+      "round": 8,
+      "medians_ms": {
+        "guards_4": 7.8035440000000005,
+        "guards_5": 9.319992,
+        "frequent_5": 12.103096,
+        "call_rare": 12.637608,
+        "call_frequent": 12.772896
+      }
+    },
+    {
+      "profile": "side4",
+      "round": 8,
+      "medians_ms": {
+        "guards_4": 7.6862960000000005,
+        "guards_5": 9.723048,
+        "frequent_5": 10.8112,
+        "call_rare": 13.352744000000001,
+        "call_frequent": 15.447047999999999
+      }
+    },
+    {
+      "profile": "stock",
+      "round": 8,
+      "medians_ms": {
+        "guards_4": 8.444592,
+        "guards_5": 9.896192,
+        "frequent_5": 9.752648,
+        "call_rare": 13.506944,
+        "call_frequent": 13.815712
+      }
+    },
+    {
+      "profile": "linked5",
+      "round": 8,
+      "medians_ms": {
+        "guards_4": 8.353192,
+        "guards_5": 9.822503999999999,
+        "frequent_5": 9.482304,
+        "call_rare": 12.812504,
+        "call_frequent": 13.343048
+      }
+    }
+  ],
+  "remap": true,
+  "frequent": true,
+  "binary_sha256": {
+    "reference": "bd514dd2cd1e4ff28de3c8e5a209d2d27cbf4f402aadc617103130e368e68772",
+    "candidate": "bd514dd2cd1e4ff28de3c8e5a209d2d27cbf4f402aadc617103130e368e68772"
+  }
+}

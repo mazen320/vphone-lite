@@ -25,6 +25,8 @@ PROFILES = {"upstream": {}, "short": {"VPHONE_LONG_TB": "0"},
             "bit-test": {"VPHONE_LITE_BIT_TEST": "1"},
             "side4": {"VPHONE_LITE_SIDE_EXITS": "4"},
             "side5": {"VPHONE_LITE_SIDE_EXITS": "5"},
+            "linked5": {"VPHONE_LONG_TB": "3", "VPHONE_LITE_SIDE_EXITS": "5",
+                        "VPHONE_LITE_LINKED_EXITS": "1"},
             "local-dispatch": {"VPHONE_LITE_DISPATCH": "1"},
             "combined": {"VPHONE_LITE_SPLIT_CC": "1", "VPHONE_LITE_TLB_INDEX": "1"},
             "flags": {"VPHONE_FLAGS": "1"}, "no-ibc": {"VPHONE_IBC": "0"}}
@@ -463,7 +465,7 @@ def guest(nodes, passes, samples, stress=False):
     return image, memory, relink, indirect, flags
 
 
-def measure(exe, path, profile, checks, samples, expected, cache, diagnostics, cpus=1):
+def measure(exe, path, profile, checks, samples, expected, cache, diagnostics, cpus=1, *, trace_entry=None):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("VPHONE_", "QEMU_"))}
     env.update(BASE)
     env.update(PROFILES[profile])
@@ -472,6 +474,8 @@ def measure(exe, path, profile, checks, samples, expected, cache, diagnostics, c
             "-cpu", CPU, "-m", "64M", "-smp", str(cpus), "-nodefaults",
             "-display", "none", "-monitor", "none", "-nic", "none", "-serial", "stdio",
             "-device", f"loader,file=bench.guest,addr={START:#x},cpu-num=0,force-raw=on"]
+    if trace_entry is not None:
+        args += ["-d", "op", "-dfilter", f"{trace_entry:#x}..{trace_entry:#x}", "-D", "ops.log"]
     if diagnostics:
         env["VPHONE_IBC_STATS"] = "16"
         args += ["-d", "guest_errors"]
@@ -505,6 +509,17 @@ def measure(exe, path, profile, checks, samples, expected, cache, diagnostics, c
             raise RuntimeError("Inconsistent indirect call counts")
         return dict(counters=result)
     return dict(samples_ms=values)
+
+
+def check_profile(parser, exe, profile):
+    """QEMU silently ignores unknown settings. Verify every switch of a Lite profile."""
+    settings = PROFILES[profile]
+    if not any(key.startswith("VPHONE_LITE_") for key in settings):
+        return
+    with exe.open("rb") as source, mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as binary:
+        for key in settings:
+            if binary.find(key.encode("ascii") + b"\0") < 0:
+                parser.error(f"the candidate binary lacks {key}")
 
 
 def sha256(exe):
@@ -545,14 +560,7 @@ def main():
     candidate = "candidate" if opts.candidate_exe else profile
     arms = {"upstream": (exe, "upstream"),
             candidate: (opts.candidate_exe.resolve(strict=True) if opts.candidate_exe else exe, profile)}
-    # QEMU silently ignores unknown environment settings. Catch an accidental
-    # comparison against an unpatched binary before accepting timing numbers.
-    if profile in ("index", "split", "combined", "local-dispatch", "embedded", "direct", "lazy-code", "bit-test", "side4", "side5"):
-        with arms[candidate][0].open("rb") as source, mmap.mmap(
-                source.fileno(), 0, access=mmap.ACCESS_READ) as binary:
-            for key in PROFILES[profile]:
-                if binary.find(key.encode("ascii") + b"\0") < 0:
-                    parser.error(f"the candidate binary lacks {key}")
+    check_profile(parser, arms[candidate][0], profile)
     records = []
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "bench.guest").write_bytes(image)

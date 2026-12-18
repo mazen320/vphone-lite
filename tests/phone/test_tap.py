@@ -161,8 +161,20 @@ class TapTest(unittest.TestCase):
                 if expected:
                     self.assertEqual(target.shift, dx)
 
+    def test_unconfirmed_calibration_never_touches_the_wrong_app(self):
+        from unittest.mock import Mock
+        for response in ({}, {"frontmost_verified": False}, {"frontmost_verified": "false"}):
+            rpc, q, sample = Mock(return_value=response), Mock(), Mock()
+            with self.assertRaisesRegex(RuntimeError, "frontmost"):
+                tap.calibrate(rpc, q, sample)
+            with self.assertRaisesRegex(RuntimeError, "frontmost"):
+                tap.calibrate_control(rpc, q, sample, "calendar", (.7, .1))
+            sample.assert_not_called()
+            q.touch.assert_not_called()
+
     def test_search_reference_can_exclude_blinking_cursor_only_if_stable(self):
         from unittest.mock import Mock
+        rpc = Mock(return_value={"frontmost_verified": True})
         before, after = frame(20), frame(70)
         with_cursor = bytearray(after[2][0])
         for y in range(170, 220):
@@ -172,17 +184,17 @@ class TapTest(unittest.TestCase):
         self.assertLess(tap.button_pattern(before, blink).score(after), .90)
         with patch.object(tap.time, "sleep"):
             samples = iter((before, before, blink, after, blink))
-            _, target = tap.calibrate_control(Mock(), Mock(), lambda: next(samples),
+            _, target = tap.calibrate_control(rpc, Mock(), lambda: next(samples),
                                               "calendar", (.7, .1))
             self.assertGreaterEqual(target.score(blink), .90)
             self.assertEqual(target.score(after), 1)
             samples = iter((before, before, frame(110), after, after))
             with self.assertRaises(RuntimeError):
-                tap.calibrate_control(Mock(), Mock(), lambda: next(samples), "calendar", (.7, .1))
+                tap.calibrate_control(rpc, Mock(), lambda: next(samples), "calendar", (.7, .1))
 
     def test_search_calibration_wait_is_separate_from_trial_deadline(self):
         from unittest.mock import Mock, call
-        q, rpc = Mock(), Mock()
+        q, rpc = Mock(), Mock(return_value={"frontmost_verified": True})
         before, after = frame(20), frame(70)
         samples = iter((before, before, after, after, after))
         with patch.object(tap.time, "sleep") as sleep:

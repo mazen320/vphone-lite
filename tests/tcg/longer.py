@@ -1,7 +1,6 @@
 """Check long AArch64 blocks against an independent EL1 oracle and time repeated guards."""
 import argparse
 import json
-import mmap
 from pathlib import Path
 import statistics
 import struct
@@ -11,17 +10,22 @@ from unittest.mock import patch
 import bench
 
 
-SWITCH = "VPHONE_LITE_SIDE_EXITS"
 PAGE = 1 << 14
 ALIAS = 1 << 32
 ROOT = bench.VECTORS + PAGE
+LEAVES = ROOT + PAGE
+HIGH_BONUS = 0x400
 DATA = bench.TABLE + PAGE - 4
 LOOPS = (1 << 21) + 9
 RET = 0xD65F03C0
 TERMINALS = ("ret", "bl", "cond", "fault")
 
 
-def guest(samples):
+def routine_entry(index):
+    return bench.START + 0x20000 + (2 * index + 1) * PAGE - 256
+
+
+def guest(samples, remap=False, frequent=False):
     """Emit a freestanding virt image. A guard exits on equality with its 1-based index."""
     image, checks, expected = bytearray(), {}, []
 
@@ -68,21 +72,34 @@ def guest(samples):
     uart(26)
     mov(25, samples + 1)
     again = pc()
-    for count in (4, 5):
-        # Every 256 iterations each branch skips its own weighted add once.
-        turns, tail = divmod(LOOPS, 256)
-        checks[f"guards_{count}"] = sum(i*i * (LOOPS - turns - (i <= tail))
-                                         for i in range(1, count + 1)) & bench.MASK
+    tasks = [("guards_4", 4, 256), ("guards_5", 5, 256)]
+    if frequent:
+        tasks.extend([("frequent_5", 5, 8), ("call_rare", 5, 256), ("call_frequent", 5, 8)])
+    for name, count, period in tasks:
+        # Each guard skips its own weighted add once per counter period.
+        turns, tail = divmod(LOOPS, period)
+        checks[name] = sum(i * i * (LOOPS - turns - (i <= tail))
+                           for i in range(1, count + 1)) & bench.MASK
         mov(17, 0)
         mov(18, LOOPS)
         emit(0xD53BE050)  # mrs x16,cntvct_el0
         loop = pc()
-        emit(0x12001E41)  # and w1,w18,#255
+        call = name.startswith("call_")
+        if call:
+            # BL into a separate routine whose terminal RET leaves both direct
+            # link slots free. On the last iteration, skip over the routine.
+            emit(0x94000004, 0x71000652)  # bl .+16 then subs w18,w18,#1
+            bne(loop)
+            emit(0x14000000 | (3 + 3 * count))
+        emit(0x12001E41 if period == 256 else 0x12000A41)  # and w1,w18,#255 or #7
         for i in range(1, count + 1):
             emit(0x7100003F | i << 10, 0x54000040,  # cmp w1,#i then b.eq .+8
                  0x11000231 | (i*i) << 10)  # add w17,w17,#i*i
-        emit(0x71000652)  # subs w18,w18,#1
-        bne(loop)
+        if call:
+            emit(RET)
+        else:
+            emit(0x71000652)  # subs w18,w18,#1
+            bne(loop)
         emit(0xD53BE058, 0xCB100318, 0xD360FF1B)  # elapsed ticks and high half
         uart(24)
         uart(27)
@@ -96,8 +113,8 @@ def guest(samples):
     cases = 0
     for depth in (4, 5):
         for kind in TERMINALS:
-            page_end = bench.START + 0x20000 + (2 * len(routines) + 1) * PAGE
-            entry = page_end - 256
+            entry = routine_entry(len(routines))
+            page_end = entry + 256
             side = page_end if kind in ("bl", "fault") else page_end - 96
             tail = entry + 20 * depth
             leaf = page_end + 64
@@ -149,6 +166,10 @@ def guest(samples):
                         target, bonus = tail + 4, 40
                     else:
                         target, bonus = tail, 10
+                    # A stale physical target can still produce the right virtual
+                    # ADR and link. Check a distinct immediate on the high copy.
+                    if remap and alias and target // PAGE != entry // PAGE:
+                        bonus += HIGH_BONUS
                     flags = bench.cc_oracle(selector, compare, 32, False)[0]
                     check(0, "before page", memory[0])
                     check(1, "after page", memory[1])
@@ -170,6 +191,15 @@ def guest(samples):
 
     def finish(bonus):
         emit(0x10000006, 0x11000042 | bonus << 10, RET)  # adr x6,. then add w2,w2,#bonus
+
+    def targets(depth, kind, side, extra=0):
+        seek(side)
+        for i in range(1, depth + 1):
+            finish(100 + i + extra)
+        if kind == "bl":
+            seek(side + 64)
+            emit(0x10000006, 0xAA1E03E9,  # adr x6,. then mov x9,x30
+                 0x11000042 | (20 + extra) << 10, RET)
 
     for depth, kind, entry, side, tail, leaf in routines:
         seek(entry)
@@ -194,12 +224,7 @@ def guest(samples):
         else:
             emit(0xB9400107)  # ldr w7,[x8] faults on an unaligned address
             finish(40)
-        seek(side)
-        for i in range(1, depth + 1):
-            finish(100 + i)
-        if kind == "bl":
-            seek(leaf)
-            emit(0x10000006, 0xAA1E03E9, 0x11005042, RET)  # ADR, save link, add 20, RET
+        targets(depth, kind, side)
 
     for offset in (0, 0x200):
         seek(bench.VECTORS + offset)
@@ -209,23 +234,69 @@ def guest(samples):
     seek(ROOT)
     entries = [0] * 2048
     entries[4] = 0x08000000 | 0x405
-    entries[32] = entries[160] = 0x40000000 | 0x701
+    entries[32] = 0x40000000 | 0x701
+    entries[160] = (LEAVES | 3) if remap else entries[32]
     image.extend(struct.pack("<2048Q", *entries))
+    if remap:
+        # Split only the high 32 MiB mapping. Each source ends just before
+        # a 16 KiB granule boundary, also a 4 KiB QEMU virt page boundary.
+        # Keep the guards and all data shared. Only cross-page targets get
+        # private physical pages, including the BL leaf on the same page.
+        leaves = [(0x40000000 + i * PAGE) | 0x703 for i in range(2048)]
+        copies = []
+        for depth, kind, entry, side, _, _ in routines:
+            if side // PAGE == entry // PAGE:
+                continue
+            assert side % PAGE == 0 and side - entry == 256
+            addr = LEAVES + (len(copies) + 1) * PAGE
+            assert addr + PAGE <= bench.TABLE
+            leaves[(side // PAGE) % 2048] = addr | 0x703
+            copies.append((depth, kind, addr))
+        image.extend(struct.pack("<2048Q", *leaves))
+        for depth, kind, addr in copies:
+            targets(depth, kind, addr, HIGH_BONUS)
     return image, checks, expected, cases
 
 
-def compare(reference, candidate, rounds, samples):
-    image, checks, expected, cases = guest(samples)
+def verify_links(exe):
+    """Check actual translated block boundaries separately from all timing runs."""
+    image, checks, expected, _ = guest(1, remap=True)
+    with tempfile.TemporaryDirectory() as folder, patch.object(bench, "TASKS", tuple(checks)):
+        (Path(folder) / "bench.guest").write_bytes(image)
+        for kind in ("ret", "cond"):
+            # A RET leaves both slots available. The final conditional needs both.
+            index = len(TERMINALS) + TERMINALS.index(kind)
+            entry = routine_entry(index)
+            for profile in ("upstream", "side5", "linked5"):
+                bench.measure(exe, folder, profile, checks, 1, expected, 64, False,
+                              trace_entry=entry)
+                path = Path(folder) / "ops.log"
+                blocks = path.read_text(encoding="utf8").split("OP:")[1:]
+                path.unlink()
+                lengths = {block.count(" ---- ") for block in blocks}
+                # Each guard has five instructions. The short translation
+                # stops at the fourth branch. The RET path adds three instructions,
+                # the conditional path a compare and a branch.
+                retry = profile == "linked5" and kind == "cond"
+                want = 20 if profile == "upstream" or retry else (28 if kind == "ret" else 27)
+                if lengths != {want}:
+                    raise RuntimeError(f"{profile} {kind}: expected {want} guest instructions, got {lengths}")
+                print(f"{profile} {kind}: {want} guest instructions")
+
+
+def compare(reference, candidate, rounds, samples, remap=False, frequent=False, linked=False):
+    image, checks, expected, cases = guest(samples, remap, frequent)
     profiles = {"stock": {"VPHONE_LONG_TB": "3"}}
     if candidate:
-        for depth in (4, 5):
-            profiles[f"side{depth}"] = {"VPHONE_LONG_TB": "3", SWITCH: str(depth)}
+        names = ("side4", "side5", "linked5") if linked else ("side4", "side5")
+        for name in names:
+            profiles[name] = {"VPHONE_LONG_TB": "3", **bench.PROFILES[name]}
     rows = []
     with tempfile.TemporaryDirectory() as folder, patch.object(bench, "TASKS", tuple(checks)), \
             patch.dict(bench.PROFILES, profiles):
         (Path(folder) / "bench.guest").write_bytes(image)
         for i in range(rounds):
-            # Reverse each pair, rotate the middle profile across pairs.
+            # Reverse each pair and rotate the starting profile across pairs.
             names = list(profiles)
             start = (i // 2) % len(names)
             order = names[start:] + names[:start]
@@ -244,16 +315,30 @@ def compare(reference, candidate, rounds, samples):
             if name != "stock":
                 median = statistics.median(values)
                 wins = sum(y < x for x, y in zip(times["stock"], values))
-                print(f"  {name} {median:.3f} ms  {100*(median/baseline-1):+.1f}%  faster {wins}/{rounds}")
-    return dict(cpu=bench.CPU, profiles=profiles, samples=samples, rounds=rounds, cases=cases,
-                loops=LOOPS, checksums=checks, results=rows)
+                ratio = statistics.median(y / x for x, y in zip(times["stock"], values))
+                print(f"  {name} {median:.3f} ms  {100*(median/baseline-1):+.1f}%  "
+                      f"paired {100*(ratio-1):+.1f}%  faster {wins}/{rounds}")
+    report = dict(cpu=bench.CPU, profiles=profiles, samples=samples, rounds=rounds, cases=cases,
+                  loops=LOOPS, checksums=checks, results=rows)
+    if remap:
+        report["remap"] = True
+    if frequent:
+        report["frequent"] = True
+    return report
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path, nargs="?", help="default to the same patched binary")
-    parser.add_argument("--reference-only", action="store_true", help="check the stock fixture alone")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--reference-only", action="store_true", help="check the stock fixture alone")
+    mode.add_argument("--linked", action="store_true",
+                      help="also run linked5, retrying blocks that run out of direct links")
+    parser.add_argument("--remap", action="store_true",
+                        help="give high-alias cross-page destinations distinct physical code")
+    parser.add_argument("--frequent", action="store_true",
+                        help="also time frequent branches and two call/return workloads")
     parser.add_argument("--rounds", type=int, default=2)
     parser.add_argument("--samples", type=int, default=2)
     parser.add_argument("--out", type=Path)
@@ -267,10 +352,10 @@ def main():
     reference = opts.reference.resolve(strict=True)
     candidate = None if opts.reference_only else (opts.candidate or reference).resolve(strict=True)
     if candidate:
-        with candidate.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as binary:
-            if binary.find(SWITCH.encode() + b"\0") < 0:
-                parser.error(f"Candidate lacks {SWITCH}")
-    report = compare(reference, candidate, opts.rounds, opts.samples)
+        bench.check_profile(parser, candidate, "linked5" if opts.linked else "side5")
+    if opts.linked:
+        verify_links(candidate)
+    report = compare(reference, candidate, opts.rounds, opts.samples, opts.remap, opts.frequent, opts.linked)
     if opts.out:
         report["binary_sha256"] = {"reference": bench.sha256(reference)}
         if candidate:

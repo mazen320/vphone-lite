@@ -7,6 +7,7 @@ on:
       - 'native/*.patch'
       - 'native/*.sh'
       - 'tests/tcg/*.py'
+      - 'tests/phone/edges.py'
       - 'tests/frames/renderer.patch'
       - 'tests/frames/stages.rs'
       - '.github/workflows/native.yml'
@@ -43,6 +44,7 @@ jobs:
           JOBS: 3
           LITE_BUILD_FIXED_TLB: 1
           LITE_BUILD_STAGES: 1
+          LITE_BUILD_EDGES: 1
           LITE_BUILD_TRANSLATION_TIME: 1
           LITE_BUILD_LAZY_CODE: 1
         run: |

@@ -1,0 +1,183 @@
+"""Check the developer edge probe with a freestanding EL0 workload on ARM64 virt."""
+import argparse
+import json
+import mmap
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+
+import bench
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "phone"))
+try:
+    import edges
+finally:
+    sys.path.pop(0)
+
+USER = 0x42000000
+COUNT = 1 << 18
+PASSES = 40
+SWITCH = "VPHONE_LITE_EDGE_COVERAGE"
+
+
+def images():
+    """EL1 handles only startup and a local UART handshake between windows."""
+    image = bytearray()
+
+    def emit(*words):
+        image.extend(struct.pack(f"<{len(words)}I", *words))
+
+    def mov(reg, value):
+        emit(0xD2800000 | (value & 65535) << 5 | reg)
+        for i in range(1, 4):
+            part = value >> (16 * i) & 65535
+            if part:
+                emit(0xF2800000 | i << 21 | part << 5 | reg)
+
+    # bench.py's 16 KiB granule, normal identity mappings and PL011.
+    mov(10, bench.VECTORS)
+    emit(0xD518C00A)
+    mov(28, bench.TABLE)
+    emit(0xD518201C)
+    mov(28, 0xFF)
+    emit(0xD518A21C)
+    mov(28, (2 << 32) | (2 << 30) | (1 << 23) | (28 << 16) | (2 << 14) | 28)
+    emit(0xD518205C, 0xD5033FDF)
+    mov(28, 5)
+    emit(0xD538101B, 0xAA1C037B, 0xD518101B, 0xD5033FDF)
+    mov(20, USER)
+    mov(21, 0x3C0)  # SPSR_EL1 for masked EL0t
+    mov(29, 0x09000000)
+    mov(28, ord("R"))
+    emit(0xB90003BC)  # ready
+    wait = len(image)
+    emit(0xB9401BAA, 0x3727FFEA, 0xB94003A1)  # poll RXFE then read selector into w1
+    mov(2, 0)
+    mov(3, PASSES)
+    enter = len(image)
+    emit(0xD5184034, 0xD5184015, 0xD69F03E0)  # ELR_EL1, SPSR_EL1, eret
+
+    # Synchronous exception from lower EL, AArch64. Only SVC ends a pass.
+    image.extend(bytes(bench.VECTORS + 0x400 - bench.START - len(image)))
+    emit(0xD538520A, 0x531A7D4A, 0x7100555F, 0x54000001)  # ESR.EC == 0x15
+    emit(0x71000463)  # subs w3,w3,#1
+    emit(0x54000001 | (((enter - len(image)) // 4) & 0x7FFFF) << 5)
+    for shift in range(0, 32, 8):
+        emit(0x5300005C | shift << 16 | (shift + 7) << 10, 0xB90003BC)
+    emit(0x14000000 | (((wait - len(image)) // 4) & 0x3FFFFFF))
+    image.extend(bytes(bench.TABLE - bench.START - len(image)))
+    root = [0] * 2048
+    root[4] = 0x08000405
+    root[32] = 0x40000701
+    root[33] = USER | 0x741  # EL0 access
+    image.extend(struct.pack("<2048Q", *root))
+
+    # Each guard starts its own block on both paths. Its two same-page
+    # exits rejoin at the next guard. Only the fallthrough increments w2.
+    # cbz w1,+12 / add w2,w2,#1 / b +8 / b +4
+    guard = struct.pack("<4I", 0x34000061, 0x11000442, 0x14000002, 0x14000001)
+    return image, guard * COUNT + struct.pack("<I", 0xD4000001)  # svc #0
+
+
+class Monitor:
+    def __init__(self, child):
+        self.child, self.seq = child, 0
+        if "QMP" not in json.loads(child.stdout.readline()):
+            raise RuntimeError("Missing QMP greeting")
+        self.cmd("qmp_capabilities")
+
+    def cmd(self, name, **args):
+        self.seq += 1
+        msg = dict(execute=name, arguments=args, id=self.seq)
+        self.child.stdin.write(json.dumps(msg).encode() + b"\n")
+        self.child.stdin.flush()
+        for line in self.child.stdout:
+            reply = json.loads(line)
+            if "event" in reply:
+                continue
+            if reply.get("id") != self.seq or "return" not in reply:
+                raise RuntimeError(f"QMP failed for {name}")
+            return reply
+        if name != "quit":
+            raise RuntimeError(f"QMP closed during {name}")
+
+
+def exercise(q, uart):
+    uart.settimeout(60)
+    with uart.makefile("rb") as reader:
+        if reader.read(1) != b"R":
+            raise RuntimeError("Missing guest handshake")
+        base = edges.mark(q)
+        if base["state"] != "baseline" or base["rows"]:
+            raise RuntimeError(f"Expected no EL0 blocks at startup: {base}")
+        forward = None
+        for mark, selector in enumerate((0, 0, 1, 1), 2):
+            uart.sendall(bytes([selector]))
+            if reader.read(4) != struct.pack("<I", selector * PASSES * COUNT):
+                raise RuntimeError("Guest branch checksum mismatch")
+            row = edges.mark(q)
+            if mark == 2:
+                forward = row["forward"]
+            if (row["state"] != ("train" if mark == 2 else "score")
+                    or row["mark"] != mark or row["flushes"] != base["flushes"]
+                    or row["top"] != PASSES or row["entries"] != PASSES * row["active"]
+                    or not forward or row["forward"] != forward
+                    or row["trained"] * PASSES != forward
+                    or row["predicted"] != (0 if mark == 2 else forward)
+                    or row["hits"] != (forward if mark in (3, 5) else 0)):
+                raise RuntimeError(f"Unexpected counters at mark {mark}: {row}")
+            print(f"mark {mark}  selector {selector}  sampled {row['active']}  "
+                  f"predicted {row['predicted']}  hits {row['hits']}")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("candidate", type=Path)
+    opts = p.parse_args()
+    exe = opts.candidate.resolve(strict=True)
+    with exe.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as binary:
+        if binary.find(SWITCH.encode() + b"\0") < 0:
+            p.error(f"Executable lacks {SWITCH}")
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("VPHONE_", "QEMU_"))}
+    env.update(bench.BASE)
+    env.update({SWITCH: "1", "VPHONE_LONG_TB": "0"})  # one terminal conditional per guard
+    with tempfile.TemporaryDirectory() as tmp, socket.socket() as server:
+        for name, data in zip(("kernel.bin", "guards.bin"), images()):
+            (Path(tmp) / name).write_bytes(data)
+        # Private loopback UART. No emulated NIC, disk, firmware or guest OS.
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        server.settimeout(20)
+        args = [str(exe), "-M", "virt", "-cpu", bench.CPU, "-m", "64M", "-smp", "1",
+                "-accel", "tcg,tb-size=1024,thread=multi", "-nodefaults", "-display", "none",
+                "-monitor", "none", "-nic", "none", "-qmp", "stdio", "-chardev",
+                f"socket,id=uart,host=127.0.0.1,port={server.getsockname()[1]}",
+                "-serial", "chardev:uart",
+                "-device", f"loader,file=kernel.bin,addr={bench.START:#x},cpu-num=0,force-raw=on",
+                "-device", f"loader,file=guards.bin,addr={USER:#x},force-raw=on"]
+        with subprocess.Popen(args, cwd=tmp, env=env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as child:
+            watchdog = threading.Timer(150, child.kill)
+            watchdog.start()
+            try:
+                q = Monitor(child)
+                with server.accept()[0] as uart:
+                    exercise(q, uart)
+                q.cmd("quit")
+                if child.wait(timeout=10):
+                    raise RuntimeError("QEMU shutdown failed")
+            finally:
+                watchdog.cancel()
+                watchdog.join()
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+
+
+if __name__ == "__main__":
+    main()

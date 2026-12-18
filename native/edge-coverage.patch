@@ -1,0 +1,378 @@
+diff --git a/target/arm/tcg/translate.h b/target/arm/tcg/translate.h
+--- a/target/arm/tcg/translate.h
++++ b/target/arm/tcg/translate.h
+@@ -41,6 +41,7 @@
+     unsigned lite_used_exits;
+     bool lite_slot_overflow;
+     bool lite_retry_three;
++    uint16_t lite_edge_row; /* One-based, zero for ordinary translations. */
+     /* vphone-linux VPHONE_FLAGS: the last compare, for conditions after it. */
+     enum { VPHONE_CC_NONE, VPHONE_CC_SUB, VPHONE_CC_LOGIC } vphone_cc;
+     bool vphone_cc_sf;
+diff --git a/target/arm/tcg/translate-a64.c b/target/arm/tcg/translate-a64.c
+--- a/target/arm/tcg/translate-a64.c
++++ b/target/arm/tcg/translate-a64.c
+@@ -107,6 +107,11 @@
+     lite_a64_reported_limit = vphone_side_limit;
+ #ifdef VPHONE_LITE_RETRY_LINKS
+     const char *linked = getenv("VPHONE_LITE_LINKED_EXITS");
++    const char *coverage = getenv("VPHONE_LITE_EDGE_COVERAGE");
++
++    if (coverage && !strcmp(coverage, "1")) {
++        lite_edges = g_new0(LiteEdges, 1);
++    }
+ 
+     /* Only the exact LONG_TB=3, SIDE_EXITS=5 combination selects five. */
+     lite_a64_linked_exits = vphone_side_limit == 5 && linked &&
+@@ -2564,6 +2569,69 @@
+     return true;
+ }
+ 
++#ifdef VPHONE_LITE_RETRY_LINKS
++/*
++ * Only sampled blocks get extra host instructions. Resolve the executing
++ * CPU at run time because CPUs can share the same translated block.
++ */
++static void lite_count_edge(DisasContext *s, unsigned column)
++{
++    TCGv_ptr jc = vphone_gen_jc();
++    TCGv_i64 t = tcg_temp_new_i64();
++    intptr_t offset = LITE_EDGE_OFFSET +
++                      (s->lite_edge_row - 1) * sizeof(LiteEdgeRow) +
++                      column * sizeof(uint64_t);
++
++    QEMU_BUILD_BUG_ON(TB_JMP_SLOTS != 5);
++    tcg_gen_ld_i64(t, jc, offset);
++    tcg_gen_addi_i64(t, t, 1);
++    tcg_gen_st_i64(t, jc, offset);
++}
++
++/* Random cohort of normal A64 EL0 blocks. No per-execution sampling
++ * branch. Retried, discarded or invalidated rows are never recycled. */
++static void lite_sample_block(DisasContext *s)
++{
++    static __thread uint64_t rng;
++    unsigned index;
++
++    if (!s->user || s->ss_active || !s->base.host_addr[0] ||
++        tb_page_addr0(s->base.tb) == -1 ||
++        (tb_cflags(s->base.tb) & (CF_COUNT_MASK | CF_USE_ICOUNT |
++          CF_BP_PAGE | CF_SINGLE_STEP | CF_MEMI_ONLY | CF_NOIRQ |
++          CF_NO_GOTO_TB | CF_NO_GOTO_PTR))) {
++        return;
++    }
++    if (unlikely(!rng)) {
++        rng = ((uint64_t)g_random_int() << 32) | g_random_int() | 1;
++    }
++    rng ^= rng >> 12;
++    rng ^= rng << 25;
++    rng ^= rng >> 27;
++    if ((rng * UINT64_C(2685821657736338717)) >> 54 ||
++        qatomic_read(&lite_edges->allocated) > LITE_EDGE_ROWS) {
++        return;
++    }
++    index = qatomic_fetch_inc(&lite_edges->allocated);
++    if (index < LITE_EDGE_ROWS) {
++        s->lite_edge_row = index + 1;
++        lite_count_edge(s, 0);
++    }
++}
++#endif
++
++/* Conditional side exits and terminal conditional branches only. Omit
++ * calls, backward jumps, cross-page paths and unlinked fallback exits. */
++static void gen_cond_goto_tb(DisasContext *s, int n, int64_t diff)
++{
++#ifdef VPHONE_LITE_RETRY_LINKS
++    if (s->lite_edge_row && diff > 0 && use_goto_tb(s, s->pc_curr + diff)) {
++        lite_count_edge(s, n + 1);
++    }
++#endif
++    gen_goto_tb(s, n, diff);
++}
++
+ /* The branch to @l has been emitted: keep its exit for the end of the TB. */
+ static void vphone_side_exit(DisasContext *s, DisasLabel l, int64_t diff)
+ {
+@@ -2588,11 +2656,11 @@
+          * jump has claimed it. Each slot can have only one destination.
+          */
+         if (i < TB_JMP_SIDE_SLOTS) {
+-            gen_goto_tb(s, 2 + i, s->vphone_side[i].diff);
++            gen_cond_goto_tb(s, 2 + i, s->vphone_side[i].diff);
+         } else if (!(s->lite_used_exits & 1)) {
+-            gen_goto_tb(s, 0, s->vphone_side[i].diff);
++            gen_cond_goto_tb(s, 0, s->vphone_side[i].diff);
+         } else if (!(s->lite_used_exits & 2)) {
+-            gen_goto_tb(s, 1, s->vphone_side[i].diff);
++            gen_cond_goto_tb(s, 1, s->vphone_side[i].diff);
+         } else {
+             /* Recompute the target from this edge's saved PC. Avoid the
+              * terminal instruction's return stack and indirect cache. */
+@@ -2668,9 +2736,9 @@
+         vphone_side_exit(s, match, a->imm);
+         return true;
+     }
+-    gen_goto_tb(s, 0, 4);
++    gen_cond_goto_tb(s, 0, 4);
+     set_disas_label(s, match);
+-    gen_goto_tb(s, 1, a->imm);
++    gen_cond_goto_tb(s, 1, a->imm);
+     return true;
+ }
+ 
+@@ -2715,9 +2783,9 @@
+         vphone_side_exit(s, match, a->imm);
+         return true;
+     }
+-    gen_goto_tb(s, 0, 4);
++    gen_cond_goto_tb(s, 0, 4);
+     set_disas_label(s, match);
+-    gen_goto_tb(s, 1, a->imm);
++    gen_cond_goto_tb(s, 1, a->imm);
+     return true;
+ }
+ 
+@@ -2739,9 +2807,9 @@
+             vphone_side_exit(s, match, a->imm);
+             return true;
+         }
+-        gen_goto_tb(s, 0, 4);
++        gen_cond_goto_tb(s, 0, 4);
+         set_disas_label(s, match);
+-        gen_goto_tb(s, 1, a->imm);
++        gen_cond_goto_tb(s, 1, a->imm);
+     } else {
+         /* 0xe and 0xf are both "always" conditions */
+         gen_goto_tb(s, 0, a->imm);
+@@ -13571,6 +13639,11 @@
+ 
+ static void aarch64_tr_tb_start(DisasContextBase *db, CPUState *cpu)
+ {
++#ifdef VPHONE_LITE_RETRY_LINKS
++    if (unlikely(lite_edges)) {
++        lite_sample_block(container_of(db, DisasContext, base));
++    }
++#endif
+ }
+ 
+ static void aarch64_tr_insn_start(DisasContextBase *dcbase, CPUState *cpu)
+diff --git a/accel/tcg/tb-jmp-cache.h b/accel/tcg/tb-jmp-cache.h
+--- a/accel/tcg/tb-jmp-cache.h
++++ b/accel/tcg/tb-jmp-cache.h
+@@ -142,6 +142,27 @@
+     TranslationBlock *lite_dispatch[];
+ } CPUJumpCache;
+ 
++#ifdef VPHONE_LITE_COMPACT_TB
++/* Anonymous counters beyond the optional dispatch table. No guest data,
++ * translation pointers or link state. Same offset on every CPU, including
++ * auxiliary CPUs and when the dispatch experiment is disabled. */
++#define LITE_EDGE_ROWS 16384
++#define LITE_EDGE_OFFSET (sizeof(CPUJumpCache) + \
++                          LITE_DISPATCH_SLOTS * sizeof(TranslationBlock *))
++typedef struct LiteEdgeRow {
++    uint64_t count[6]; /* Block entries, then five possible forward slots. */
++} LiteEdgeRow;
++
++typedef struct LiteEdges {
++    unsigned allocated;
++    unsigned flushes;
++    uint64_t mark;
++    bool trained;
++    uint8_t winner[LITE_EDGE_ROWS];
++} LiteEdges;
++extern LiteEdges *lite_edges;
++#endif
++
+ /* A mapping of @jc's CPU may have changed: no return-stack entry is good. */
+ static inline void tb_jmp_cache_ras_stale(CPUJumpCache *jc)
+ {
+diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -1388,6 +1388,12 @@
+     size_t extra = lite_dispatch_enabled ?
+                    LITE_DISPATCH_SLOTS * sizeof(TranslationBlock *) : 0;
+ 
++#ifdef VPHONE_LITE_COMPACT_TB
++    if (lite_edges) {
++        extra = LITE_EDGE_OFFSET - sizeof(CPUJumpCache) +
++                LITE_EDGE_ROWS * sizeof(LiteEdgeRow);
++    }
++#endif
+     cpu->tb_jmp_cache = g_malloc0(sizeof(CPUJumpCache) + extra);
+     /* generation 0 is never current (tb-jmp-cache.h) */
+     cpu->tb_jmp_cache->gen = cpu->tb_jmp_cache->last_gen = 1;
+diff --git a/accel/tcg/monitor.c b/accel/tcg/monitor.c
+--- a/accel/tcg/monitor.c
++++ b/accel/tcg/monitor.c
+@@ -14,6 +14,11 @@
+ #include "system/tcg.h"
+ #include "tcg/tcg.h"
+ #include "internal-common.h"
++#include "hw/boards.h"
++#include "qemu/main-loop.h"
++#include "system/runstate.h"
++#include "tb-context.h"
++#include "tb-jmp-cache.h"
+ 
+ HumanReadableText *qmp_x_query_jit(Error **errp)
+ {
+@@ -29,9 +34,140 @@
+     return human_readable_text_from_str(buf);
+ }
+ 
++typedef struct LiteEdgeReport {
++    unsigned rows, flushes, active, trained;
++    uint64_t entries, forward, top, predicted, hits, mark;
++} LiteEdgeReport;
++
++#ifdef VPHONE_LITE_COMPACT_TB
++/* Initialized once before TCG starts its workers. */
++LiteEdges *lite_edges;
++
++/*
++ * A separate HMP command leaves ordinary info jit calls untouched. A first
++ * paused call establishes a baseline. Every nonempty window trains the next
++ * one and scores only the previous predictions. A TB flush or partial
++ * recycle starts a new baseline. No rows or raw samples leave the emulator.
++ */
++static const char *lite_edge_snapshot(LiteEdgeReport *r)
++{
++    LiteEdges *p = lite_edges;
++    g_autofree LiteEdgeRow *totals = NULL;
++    CPUState *cpu;
++    unsigned cpus = 0;
++
++    if (!p) {
++        return "disabled";
++    }
++    if (!bql_locked()) {
++        return "busy";
++    }
++    if (!runstate_check(RUN_STATE_PAUSED)) {
++        return "running";
++    }
++    CPU_FOREACH(cpu) {
++        if (!cpu->stopped || !cpu->tb_jmp_cache) {
++            return "busy";
++        }
++        cpus += (unsigned)cpu->cpu_index < current_machine->smp.cpus;
++    }
++    if (!cpus || cpus != current_machine->smp.cpus) {
++        return "busy";
++    }
++
++    r->rows = qatomic_read(&p->allocated);
++    r->flushes = qatomic_read(&tb_ctx.tb_flush_count);
++    r->mark = p->mark;
++    if (r->rows > LITE_EDGE_ROWS) {
++        return "exhausted";
++    }
++
++    /* All writers are parked and cannot resume while we hold the BQL.
++     * Aggregate across the application CPUs before selecting a winner. */
++    totals = g_new0(LiteEdgeRow, r->rows);
++    CPU_FOREACH(cpu) {
++        LiteEdgeRow *rows;
++
++        if ((unsigned)cpu->cpu_index >= current_machine->smp.cpus) {
++            continue;
++        }
++        rows = (void *)((char *)cpu->tb_jmp_cache + LITE_EDGE_OFFSET);
++        for (unsigned i = 0; i < r->rows; ++i) {
++            for (int c = 0; c < 6; ++c) {
++                totals[i].count[c] += rows[i].count[c];
++            }
++        }
++        memset(rows, 0, r->rows * sizeof(*rows));
++    }
++    if (!p->mark || r->flushes != p->flushes) {
++        p->flushes = r->flushes;
++        p->trained = false;
++        memset(p->winner, 0, sizeof(p->winner));
++        r->mark = ++p->mark;
++        return r->mark == 1 ? "baseline" : "flushed";
++    }
++    for (unsigned i = 0; i < r->rows; ++i) {
++        uint64_t entries = totals[i].count[0];
++
++        r->active += entries != 0;
++        r->top = MAX(r->top, entries);
++        r->entries += entries;
++    }
++    if (!r->entries) {
++        return "empty";
++    }
++
++    for (unsigned i = 0; i < r->rows; ++i) {
++        const uint64_t *n = totals[i].count;
++        unsigned previous = p->winner[i];
++
++        if (previous) {
++            r->predicted += n[0];
++            r->hits += n[previous];
++        }
++        p->winner[i] = 0;
++        for (int c = 1; c <= 5; ++c) {
++            r->forward += n[c];
++            /* At least 32 visits, with at least 95% taking this exit. */
++            if (n[0] >= 32 && n[c] >= n[0] - n[0] / 20) {
++                p->winner[i] = c;
++                r->trained++;
++            }
++        }
++    }
++    r->mark = ++p->mark;
++    if (!p->trained) {
++        p->trained = true;
++        return "train";
++    }
++    return "score";
++}
++#endif
++
++static HumanReadableText *lite_edge_query(Error **errp)
++{
++    g_autoptr(GString) buf = g_string_new("");
++    LiteEdgeReport r = { 0 };
++    const char *state = "disabled";
++
++#ifdef VPHONE_LITE_COMPACT_TB
++    state = lite_edge_snapshot(&r);
++#endif
++    g_string_append_printf(buf, "Lite edges state=%s rows=%u flushes=%u"
++                           " entries=%" PRIu64 " forward=%" PRIu64
++                           " active=%u top=%" PRIu64 " trained=%u"
++                           " predicted=%" PRIu64 " hits=%" PRIu64
++                           " mark=%" PRIu64 "\n",
++                           state, r.rows, r.flushes, r.entries, r.forward,
++                           r.active, r.top, r.trained, r.predicted, r.hits,
++                           r.mark);
++    return human_readable_text_from_str(buf);
++}
++
+ static void hmp_tcg_register(void)
+ {
+     monitor_register_hmp_info_hrt("jit", qmp_x_query_jit);
++    monitor_register_hmp_info_hrt("lite-edges", lite_edge_query);
+ }
+ 
+ type_init(hmp_tcg_register);
+diff --git a/hmp-commands-info.hx b/hmp-commands-info.hx
+--- a/hmp-commands-info.hx
++++ b/hmp-commands-info.hx
+@@ -248,6 +248,12 @@
+         .params     = "",
+         .help       = "show dynamic compiler info",
+     },
++    {
++        .name       = "lite-edges",
++        .args_type  = "",
++        .params     = "",
++        .help       = "finish a paused Lite edge coverage window",
++    },
+ #endif
+ 
+ SRST

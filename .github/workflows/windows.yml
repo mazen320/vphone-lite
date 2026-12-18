@@ -47,6 +47,7 @@ jobs:
           python -B tests/phone/test_translation.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/phone/test_traffic.py -v
+          python -B tests/phone/test_edges.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/phone/test_phases.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

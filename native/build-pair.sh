@@ -6,6 +6,8 @@ work=${1:-"$lite/.build/pair"}
 jobs=${JOBS:-8}
 fixed_tlb=${LITE_BUILD_FIXED_TLB:-0}
 stages=${LITE_BUILD_STAGES:-0}
+edges=${LITE_BUILD_EDGES:-0}
+[[ $edges == 0 || $edges == 1 ]] || { echo 'Expected LITE_BUILD_EDGES=0 or 1' >&2; exit 1; }
 timing=${LITE_BUILD_TRANSLATION_TIME:-0}
 [[ $timing == 0 || $timing == 1 ]] || { echo 'Expected LITE_BUILD_TRANSLATION_TIME=0 or 1' >&2; exit 1; }
 lazy_code=${LITE_BUILD_LAZY_CODE:-0}
@@ -53,10 +55,11 @@ build_one() {
     cp out/qemu-release/qemu-system-aarch64.exe "$1/"
     "$1/qemu-system-aarch64.exe" --version
 }
-cpu_patches=(precise-flags tlb-index compact-tb dispatch-cache bit-test longer-blocks)
+cpu_patches=(precise-flags tlb-index compact-tb dispatch-cache bit-test longer-blocks linked-exits)
 if [[ $timing == 1 ]]; then cpu_patches+=(translation-time); fi
 if [[ $fixed_tlb == 1 ]]; then cpu_patches+=(fixed-tlb); fi
 if [[ $lazy_code == 1 ]]; then cpu_patches+=(lazy-code); fi
+if [[ $edges == 1 ]]; then cpu_patches+=(edge-coverage); fi
 apply_cpu_patches() {
     local repo=$1 patch
     shift
@@ -93,17 +96,20 @@ python -B "$lite/tests/tcg/bench.py" reference/qemu-system-aarch64.exe \
 python -B "$lite/tests/tcg/bit_test.py" reference/qemu-system-aarch64.exe \
     candidate/qemu-system-aarch64.exe --rounds 2 --samples 2
 python -B "$lite/tests/tcg/longer.py" reference/qemu-system-aarch64.exe \
-    candidate/qemu-system-aarch64.exe --rounds 2 --samples 2
+    candidate/qemu-system-aarch64.exe --rounds 2 --samples 2 --remap --frequent --linked
 for cache in 1 64 3072; do
-    for side in 4 5; do
+    for mode in side4 side5 linked5; do
         python -B "$lite/tests/tcg/bench.py" candidate/qemu-system-aarch64.exe \
-            --cache "$cache" --profile "side$side" --rounds 1 --samples 1
+            --cache "$cache" --profile "$mode" --rounds 1 --samples 1
     done
     python -B "$lite/tests/tcg/bench.py" candidate/qemu-system-aarch64.exe \
         --cache "$cache" --profile bit-test --rounds 1 --samples 1
     python -B "$lite/tests/tcg/bench.py" candidate/qemu-system-aarch64.exe \
         --cache "$cache" --profile local-dispatch --rounds 1 --samples 1
 done
+if [[ $edges == 1 ]]; then
+    python -B "$lite/tests/tcg/edge_guest.py" candidate/qemu-system-aarch64.exe
+fi
 if [[ $fixed_tlb == 1 ]]; then
     for control in off table; do
         python -B "$lite/tests/tcg/inline.py" candidate/qemu-system-aarch64.exe \
