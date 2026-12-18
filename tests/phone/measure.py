@@ -255,6 +255,8 @@ def confirm_wake(rpc, sleep=time.sleep, settle=0):
             if not state.get("was_locked") and not state.get("was_screen_off"):
                 if settle and attempt == 0:
                     sleep(settle)
+                    # Auto-lock can race the delay before launching Settings.
+                    continue
                 return
         if attempt < 2:
             sleep(4)

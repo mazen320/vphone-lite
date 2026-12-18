@@ -32,6 +32,15 @@ class Boundary(unittest.TestCase):
         self.assertEqual(calls, ["screen.unlock"] * 2)
         sleep.assert_called_once_with(4)
 
+    def test_recheck_display_after_settling_even_if_initially_awake(self):
+        from unittest.mock import Mock, call
+        ready = dict(locked=False, screen_off=False)
+        rpc = Mock(side_effect=[ready, dict(ready, was_screen_off=True), ready])
+        with patch.object(b.time, "sleep") as sleep:
+            b.wake(rpc)
+        self.assertEqual(rpc.call_args_list, [call("screen.unlock", {})] * 3)
+        self.assertEqual(sleep.call_args_list, [call(2), call(4)])
+
     def test_do_not_proceed_on_unconfirmed_wake(self):
         for status in ({}, dict(locked=True, screen_off=False), dict(locked=False, screen_off=True),
                        dict(locked=False, screen_off=False, was_locked=True)):

@@ -31,6 +31,8 @@ The callback error is the virtual clock reading at the callback minus the record
 
 For timer PPI 27 we match a rising edge to activation on the same CPU, canceling on deassertion. Graphics SPI 49 is pulsed and can activate on any application CPU. A matched wait needs both ends in the window and only one observed assertion pending. The overlap column also includes merged assertions and pending time across a window boundary, clipped to the window. An assertion before capture started is invisible. Each host callback schedules a separate graphics pulse. The dispatch overlap measures how long the observed queue stays busy. Dispatch times include only isolated callback and pulse pairs. Events lack a causal identifier, so a request already in flight at capture start can affect pairing. Empty maxima mean no eligible pairs.
 
+The [Windows wait experiment](WAIT.md) tests whether reducing callback lateness changes pause frequency on two more boots.
+
 ## Reproduction
 
 Follow the [interrupt measurement steps](STAGES.md#measure-virtual-timer-and-graphics-interrupts). The timing probes add work. This was one instrumented developer boot. Host activity varied and the first seven trials had higher aggregate CPU cycle rates. This experiment cannot establish a speedup or measure physical display timing.
