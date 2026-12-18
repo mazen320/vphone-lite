@@ -46,7 +46,21 @@ class Comparison(unittest.TestCase):
         self.assertEqual(out["frames"]["control"], dict(
             drags=4, calls=802, moves=3598, skipped_targets=2, gaps_50ms=2,
             gaps_per_drag_minute=2.5, mean_drag_p95_ms=12, mean_drag_p99_ms=23,
-            mean_first_ms=5.5, max_first_ms=6, mean_tail_ms=11, max_tail_ms=12))
+            mean_first_ms=5.5, max_first_ms=6, mean_tail_ms=11, max_tail_ms=12,
+            first_at_least_50ms=0, tail_at_least_50ms=0))
+
+    def test_stall_at_end_of_active_drag_survives_summary(self):
+        candidate = boot()
+        stall = candidate["rows"][0]["scroll"]["presents"]
+        stall.update(first_ms=50, tail_ms=5618.055)
+        stats = compare.compare([(boot(), candidate)])["frames"]["candidate"]
+        self.assertEqual(stats["max_tail_ms"], 5618.055)
+        self.assertEqual(stats["first_at_least_50ms"], 1)
+        self.assertEqual(stats["tail_at_least_50ms"], 1)
+        self.assertEqual(stats["gaps_50ms"], 1)  # Only complete intervals.
+        stall["tail_ms"] = 12000
+        with self.assertRaisesRegex(ValueError, "Boundary"):
+            compare.compare([(boot(), candidate)])
 
     def test_incomplete_app_only_excludes_its_pair(self):
         candidate = boot(((-1, 2), (2, 3)))

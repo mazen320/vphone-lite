@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 from statistics import mean, median
 
+from presents import boundary_stats
 from topology import MODES
 
 APPS = {"com.apple.Preferences": "Settings", "com.apple.mobilecal": "Calendar",
@@ -65,8 +66,8 @@ def workload(doc, placement="0"):
         p = s["presents"]
         require(count(p["layer_version"]) == version, "Timing layer changed between rounds")
         require(count(p["at_least_50ms"]) < count(p["calls"], 2), "Invalid gap count")
-        timing(p["first_ms"])
-        timing(p["tail_ms"])
+        require(timing(p["first_ms"]) + timing(p["tail_ms"]) <= seconds * 1000 + 1,
+                "Boundary intervals exceed the drag duration")
         intervals = p["interval_ms"]
         require(timing(intervals["p95"]) <= timing(intervals["p99"]), "Invalid percentiles")
     spec = dict(rounds_per_boot=len(rows), warmup=warmup is not None, settle_s=count(doc["settle"]),
@@ -89,7 +90,7 @@ def frames(boots, seconds):
         result[f"mean_drag_{key}_ms"] = round(mean(p["interval_ms"][key] for p in calls), 3)
     for key in ("first_ms", "tail_ms"):
         result[f"mean_{key}"] = round(mean(p[key] for p in calls), 3)
-        result[f"max_{key}"] = max(p[key] for p in calls)
+    result.update(boundary_stats(calls))
     return result
 
 

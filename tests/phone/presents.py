@@ -87,6 +87,16 @@ def checked_calls(data, initial, begin, end):
     return freq, version, rows
 
 
+def boundary_stats(drags):
+    """Keep partial intervals visible even if presentation stopped during a drag."""
+    result = {}
+    for key in ("first_ms", "tail_ms"):
+        values = [drag[key] for drag in drags]
+        result[f"max_{key}"] = max(values)
+        result[key.removesuffix("_ms") + "_at_least_50ms"] = sum(t >= 50 for t in values)
+    return result
+
+
 def summarize(data, initial, begin, end, clocked, leg_ms=500):
     freq, version, rows = checked_calls(data, initial, begin, end)
     if len(rows) < 2:

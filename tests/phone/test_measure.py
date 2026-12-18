@@ -247,6 +247,15 @@ class Helpers(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             active_scroll(report, io.BytesIO(raw), 0, len(interval(0, 6201)))
 
+    def test_summary_exposes_long_tail_even_with_few_complete_gaps(self):
+        def drag(tail):
+            return dict(mode="original", launch=[], scroll=dict(
+                guest=None, window=None, presents=dict(first_ms=15, tail_ms=tail)))
+        result = summary([drag(8), drag(5618.055), drag(12)])["original"]
+        self.assertEqual(result["presentation_boundaries"],
+                         dict(max_first_ms=15, max_tail_ms=5618.055,
+                              first_at_least_50ms=0, tail_at_least_50ms=1))
+
     def test_translation_counts(self):
         q = Mock()
         q.cmd.return_value = {"return": "gen code size   3111222333/4294967296\r\n"
@@ -266,6 +275,10 @@ class Helpers(unittest.TestCase):
         for ending in ("\n", "\r\n"):
             q.cmd.return_value["return"] += "Lite side limit     5" + ending
             self.assertEqual(translation_stats(q)["side_limit"], 5)
+            self.assertNotIn("linked_exits", translation_stats(q))
+            enabled = int(ending == "\r\n")
+            q.cmd.return_value["return"] += f"Lite linked exits   {enabled}" + ending
+            self.assertEqual(translation_stats(q)["linked_exits"], enabled)
             q.cmd.return_value["return"] = q.cmd.return_value["return"].split("Lite side")[0]
 
     def test_arena_identification(self):

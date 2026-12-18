@@ -293,6 +293,9 @@ def translation_stats(q, arena_pid=None):
     limit = re.search(r"^Lite side limit[ \t]+([0-5])\r?$", text, re.M)
     if limit:
         stats["side_limit"] = int(limit[1])
+    linked = re.search(r"^Lite linked exits[ \t]+([01])\r?$", text, re.M)
+    if linked:
+        stats["linked_exits"] = int(linked[1])
     if arena_pid is not None:
         records = module("records", HERE.parent / "tcg" / "records.py")
         stats["arena"] = records.arena_totals(stats["capacity"], records.reservations(arena_pid))
@@ -324,6 +327,10 @@ def summary(rows):
             for name in ("mean_fps", "p95_interval_max_gap_ms", "lowest_fps"):
                 metrics[side+"_"+name] = med([r["scroll"][side][name] for r in group
                                              if r["scroll"][side] and r["scroll"][side][name] is not None])
+        traces = [r["scroll"]["presents"] for r in group if "presents" in r["scroll"]]
+        if traces:
+            import presents
+            metrics["presentation_boundaries"] = presents.boundary_stats(traces)
         res[mode] = metrics
     return res
 
