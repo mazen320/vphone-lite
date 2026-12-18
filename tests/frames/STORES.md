@@ -23,6 +23,8 @@ In the second long top trial an attempt started just 4 µs into the pause. The n
 
 For the four long top trials the sum of the waits for all overlapping writes was 94, 89, 3 and 86 µs respectively. This sum can count concurrent waits more than once. It includes marker overhead and host descheduling between measurements. A reported zero can be a wait below the rounding resolution. The probe cannot distinguish guest UI work, timer or interrupt delays, other locks or a virtual CPU waiting to run. The next comparison should time virtual timer deadlines, callbacks and guest acknowledgement against these quiet periods.
 
+The [interrupt test](IRQ.md) follows the virtual timer and graphics interrupts through these quiet periods on another boot.
+
 ## Reproduction and limits
 
 Use the [store measurement instructions](STAGES.md#measure-the-wait-for-the-qemu-lock) on a dedicated phone. The first attempt stopped before any trial when iOS locked after wake. We explicitly woke the phone, confirmed a stable unlocked state and collected the full series on the same boot. The runner now checks wake status. Shutdown completed normally.

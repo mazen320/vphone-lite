@@ -240,9 +240,30 @@ def storage_delta(before, after):
     return {k: after[k] - v for k, v in before.items()}
 
 
+def confirm_wake(rpc, sleep=time.sleep, settle=0):
+    """Retry a slow wake before sending any input. Never replay a tap or a drag."""
+    for attempt in range(3):
+        try:
+            state = rpc("screen.unlock", {})
+        except RuntimeError as error:
+            if "display did not turn on within" not in str(error) or attempt == 2:
+                raise
+            print("Display wake timed out. Rechecking before input.", flush=True)
+        else:
+            if state.get("locked") is not False or state.get("screen_off") is not False:
+                raise RuntimeError("Cannot confirm an unlocked test display")
+            if not state.get("was_locked") and not state.get("was_screen_off"):
+                if settle and attempt == 0:
+                    sleep(settle)
+                return
+        if attempt < 2:
+            sleep(4)
+    raise RuntimeError("Test phone locked again during wake")
+
+
 def run(bench, report, q, pid, tmp, options):
     rpc = bench.vphoned.rpc
-    rpc("screen.unlock")
+    confirm_wake(rpc)
     log = options.vm / "qemu.err.log"
     launch = []
     for bundle in BUNDLES[:options.apps]:

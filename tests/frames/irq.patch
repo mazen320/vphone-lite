@@ -1,0 +1,306 @@
+diff --git a/include/qemu/lite-irq.h b/include/qemu/lite-irq.h
+new file mode 100644
+--- /dev/null
++++ b/include/qemu/lite-irq.h
+@@ -0,0 +1,13 @@
++/* Test-only vresearch101 interrupt timing. SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef QEMU_LITE_IRQ_H
++#define QEMU_LITE_IRQ_H
++
++#if defined(_WIN64) && defined(__x86_64__)
++void lite_irq_mark(unsigned index, unsigned kind);
++void lite_irq_deadline(unsigned index, int64_t due_ns);
++#else
++static inline void lite_irq_mark(unsigned index, unsigned kind) {}
++static inline void lite_irq_deadline(unsigned index, int64_t due_ns) {}
++#endif
++
++#endif
+diff --git a/system/cpus.c b/system/cpus.c
+--- a/system/cpus.c
++++ b/system/cpus.c
+@@ -23,6 +23,9 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "qemu/lite-irq.h"
++#include "qemu/atomic.h"
++#include "qemu/timer.h"
+ #include "monitor/monitor.h"
+ #include "qemu/coroutine-tls.h"
+ #include "qapi/error.h"
+@@ -65,6 +68,135 @@
+ 
+ #endif /* CONFIG_LINUX */
+ 
++#if defined(_WIN64) && defined(__x86_64__)
++/* Test-only host timing of vresearch101 timer and graphics interrupts. */
++#define LITE_IRQ_CAPACITY 65536
++
++typedef struct LiteIRQSlot {
++    volatile LONG64 tick;
++    volatile LONG64 stamp;
++} LiteIRQSlot;
++
++typedef struct LiteIRQRing {
++    int64_t frequency;
++    uint32_t version;
++    uint32_t capacity;
++    volatile LONG64 count;
++    LiteIRQSlot events[LITE_IRQ_CAPACITY];
++} LiteIRQRing;
++
++static LiteIRQRing *lite_irqs;
++static int64_t lite_due[255];  /* AP slots only. -1 means disarmed. */
++
++static void __attribute__((constructor)) lite_irqs_init(void)
++{
++    const char *enable = getenv("VPHONE_LITE_IRQ");
++    LiteIRQRing *ring;
++    LARGE_INTEGER freq;
++    HANDLE handle;
++    char name[64];
++
++    QEMU_BUILD_BUG_ON(offsetof(LiteIRQRing, count) != 16);
++    QEMU_BUILD_BUG_ON(offsetof(LiteIRQRing, events) != 24);
++    QEMU_BUILD_BUG_ON(sizeof(LiteIRQSlot) != 16);
++    if (!enable || strcmp(enable, "1") ||
++        !QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0) {
++        return;
++    }
++    snprintf(name, sizeof(name), "Local\\VPhoneLiteIRQ-%lu",
++             GetCurrentProcessId());
++    SetLastError(ERROR_SUCCESS);
++    handle = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE,
++                                0, sizeof(*ring), name);
++    if (!handle) {
++        return;
++    }
++    if (GetLastError() == ERROR_ALREADY_EXISTS) {
++        CloseHandle(handle);
++        return;
++    }
++    ring = MapViewOfFile(handle, FILE_MAP_WRITE, 0, 0, sizeof(*ring));
++    if (!ring) {
++        CloseHandle(handle);
++        return;
++    }
++    /* New pagefile mappings start at zero. Retain both until process exit. */
++    ring->frequency = freq.QuadPart;
++    ring->capacity = LITE_IRQ_CAPACITY;
++    ring->version = 1;
++    memset(lite_due, 0xff, sizeof(lite_due));
++    lite_irqs = ring;
++}
++
++void lite_irq_deadline(unsigned index, int64_t due_ns)
++{
++    /* vresearch101 puts the SEP at exactly smp.cpus. */
++    if (lite_irqs && index < ARRAY_SIZE(lite_due) && current_machine &&
++        index < current_machine->smp.cpus) {
++        qatomic_set(&lite_due[index], due_ns);
++    }
++}
++
++static LiteIRQSlot *lite_irq_claim(uint64_t seq)
++{
++    LiteIRQSlot *slot = &lite_irqs->events[(seq - 1) % LITE_IRQ_CAPACITY];
++    uint64_t busy = seq << 16;
++    uint64_t old = qatomic_read(&slot->stamp);
++
++    /* Stage zero means busy. Reject a lap or another writer's claim. */
++    if (old >= busy || (old && !(old & 255)) ||
++        (uint64_t)InterlockedCompareExchange64(&slot->stamp, busy, old) != old) {
++        return NULL;
++    }
++    return slot;
++}
++
++void lite_irq_mark(unsigned index, unsigned kind)
++{
++    LARGE_INTEGER tick;
++    LiteIRQSlot *slot;
++    uint64_t seq;
++    int64_t late = 0;
++
++    if (!lite_irqs || index > 255 ||
++        (index == 255 && kind != 4 && kind != 5 && kind != 7)) {
++        return;
++    }
++    if (kind == 8) {
++        int64_t due = qatomic_xchg(&lite_due[index], -1);
++
++        if (due < 0) {
++            return;
++        }
++        late = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - due;
++    }
++    if (!QueryPerformanceCounter(&tick)) {
++        return;
++    }
++    seq = InterlockedExchangeAdd64(&lite_irqs->count, kind == 8 ? 2 : 1) + 1;
++    slot = lite_irq_claim(seq);
++    if (!slot) {
++        return;
++    }
++    qatomic_set(&slot->tick, tick.QuadPart);
++    if (kind == 8) {
++        LiteIRQSlot *tail = lite_irq_claim(seq + 1);
++
++        if (!tail) {
++            /* Invalid kind, so readers reject this window. Free the claim. */
++            InterlockedExchange64(&slot->stamp, (seq << 16) | 255);
++            return;
++        }
++        /* The head stamp commits BOTH slots. Validate the pair by sequence
++         * before sorting by QPC. The tail holds signed virtual ns, not QPC. */
++        qatomic_set(&tail->tick, late);
++        InterlockedExchange64(&tail->stamp,
++                              ((seq + 1) << 16) | (index << 8) | 9);
++    }
++    InterlockedExchange64(&slot->stamp, (seq << 16) | (index << 8) | kind);
++}
++#endif
++
+ /* The Big QEMU Lock (BQL) */
+ static QemuMutex bql;
+ 
+diff --git a/target/arm/helper.c b/target/arm/helper.c
+--- a/target/arm/helper.c
++++ b/target/arm/helper.c
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "qemu/lite-irq.h"
+ #include "hw/boards.h"
+ #include "qemu/log.h"
+ #include "trace.h"
+@@ -1424,6 +1425,7 @@
+         /* Note that this must be unsigned 64 bit arithmetic: */
+         int istatus = count - offset >= gt->cval;
+         uint64_t nexttick;
++        int64_t due_ns;
+ 
+         gt->ctl = deposit32(gt->ctl, 2, 1, istatus);
+ 
+@@ -1457,11 +1459,18 @@
+          * set the timer for as far in the future as possible. When the
+          * timer expires we will reset the timer for any remaining period.
+          */
+-        timer_mod_ns(cpu->gt_timer[timeridx], gt_ticks_to_ns(cpu, nexttick));
++        due_ns = gt_ticks_to_ns(cpu, nexttick);
++        if (timeridx == GTIMER_VIRT) {
++            lite_irq_deadline(env_cpu(&cpu->env)->cpu_index, due_ns);
++        }
++        timer_mod_ns(cpu->gt_timer[timeridx], due_ns);
+         trace_arm_gt_recalc(timeridx, nexttick);
+     } else {
+         /* Timer disabled: ISTATUS and timer output always clear */
+         gt->ctl &= ~4;
++        if (timeridx == GTIMER_VIRT) {
++            lite_irq_deadline(env_cpu(&cpu->env)->cpu_index, -1);
++        }
+         timer_del(cpu->gt_timer[timeridx]);
+         trace_arm_gt_recalc_disabled(timeridx);
+     }
+@@ -1473,6 +1482,9 @@
+ {
+     ARMCPU *cpu = env_archcpu(env);
+ 
++    if (timeridx == GTIMER_VIRT) {
++        lite_irq_deadline(env_cpu(env)->cpu_index, -1);
++    }
+     timer_del(cpu->gt_timer[timeridx]);
+ }
+ 
+@@ -1942,6 +1954,7 @@
+ {
+     ARMCPU *cpu = opaque;
+ 
++    lite_irq_mark(env_cpu(&cpu->env)->cpu_index, 8);
+     gt_recalc_timer(cpu, GTIMER_VIRT);
+ }
+ 
+diff --git a/hw/intc/arm_gicv3_redist.c b/hw/intc/arm_gicv3_redist.c
+--- a/hw/intc/arm_gicv3_redist.c
++++ b/hw/intc/arm_gicv3_redist.c
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "qemu/lite-irq.h"
+ #include "qemu/log.h"
+ #include "trace.h"
+ #include "gicv3_internal.h"
+@@ -1139,6 +1140,9 @@
+         return;
+     }
+ 
++    if (irq == 27 && !cs->gic->first_cpu_index) {
++        lite_irq_mark(cs - cs->gic->cpu, level ? 1 : 2);
++    }
+     trace_gicv3_redist_set_irq(gicv3_redist_affid(cs), irq, level);
+ 
+     cs->level = deposit32(cs->level, irq, 1, level);
+diff --git a/hw/intc/arm_gicv3_dist.c b/hw/intc/arm_gicv3_dist.c
+--- a/hw/intc/arm_gicv3_dist.c
++++ b/hw/intc/arm_gicv3_dist.c
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "qemu/lite-irq.h"
+ #include "qemu/log.h"
+ #include "trace.h"
+ #include "gicv3_internal.h"
+@@ -941,6 +942,9 @@
+         return;
+     }
+ 
++    if (irq == 49 && !s->first_cpu_index) {
++        lite_irq_mark(255, level ? 4 : 5);
++    }
+     trace_gicv3_dist_set_irq(irq, level);
+ 
+     gicv3_gicd_level_replace(s, irq, level);
+diff --git a/hw/intc/arm_gicv3_cpuif.c b/hw/intc/arm_gicv3_cpuif.c
+--- a/hw/intc/arm_gicv3_cpuif.c
++++ b/hw/intc/arm_gicv3_cpuif.c
+@@ -13,6 +13,7 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "qemu/lite-irq.h"
+ #include "qemu/bitops.h"
+ #include "qemu/log.h"
+ #include "qemu/main-loop.h"
+@@ -1177,6 +1178,9 @@
+     int regbit = aprbit % 32;
+     bool nmi = cs->hppi.nmi;
+ 
++    if ((irq == 27 || irq == 49) && !cs->gic->first_cpu_index) {
++        lite_irq_mark(cs - cs->gic->cpu, irq == 27 ? 3 : 6);
++    }
+     if (nmi) {
+         cs->icc_apr[cs->hppi.grp][regno] |= ICC_AP1R_EL1_NMI;
+     } else {
+diff --git a/hw/display/apple-gfx-mmio.c b/hw/display/apple-gfx-mmio.c
+--- a/hw/display/apple-gfx-mmio.c
++++ b/hw/display/apple-gfx-mmio.c
+@@ -15,6 +15,7 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "qemu/lite-irq.h"
+ #include "qapi/error.h"
+ #include "qemu/main-loop.h"
+ #include "hw/sysbus.h"
+@@ -137,6 +138,7 @@
+ {
+     AppleGFXMMIOState *s = ctx;
+ 
++    lite_irq_mark(255, 7);
+     trace_apple_gfx_raise_irq(vector);
+     aio_bh_schedule_oneshot(qemu_get_aio_context(),
+                             raise_irq_bh, &s->irq_gfx);

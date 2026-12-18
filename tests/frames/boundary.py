@@ -102,12 +102,14 @@ def window_activity(moves, begin, reference):
 
 
 def timing(q, pid, slot, leg, with_stages, delay=0, probe=None, capture=None, speed=False,
-           stores=False):
+           stores=False, irq=False):
     moves = activity.Moves(q, probe) if probe is not None else None
     if with_stages:
         _, si = stages.header(stages.snapshot(pid))
     if stores:
         _, mi = stages.header(stages.snapshot(pid, stores=True))
+    if irq:
+        _, ii = stages.header(stages.snapshot(pid, irq=True))
     frequency, pi = presents.header(presents.snapshot(pid))
     if moves is not None and moves.frequency != frequency:
         raise ValueError("Unexpected activity clock")
@@ -127,6 +129,10 @@ def timing(q, pid, slot, leg, with_stages, delay=0, probe=None, capture=None, sp
                 from stores import decode
                 capture["stores_us"] = decode(stages.snapshot(pid, mi, stores=True), mi,
                                               frequency, begin, end)
+            if irq:
+                from irq import decode as decode_irq
+                capture["irq_us"] = decode_irq(stages.snapshot(pid, ii, irq=True), ii,
+                                                frequency, begin, end)
         elif trace["version"] not in (3, 4):
             raise ValueError("Use version 3 or 4 stage instrumentation")
         streams = {"queue": trace["queue_us"], "encode": trace["stages_us"]["first_encode"]}
@@ -184,16 +190,7 @@ def order(repeats, turns=TURNS):
 
 def wake(rpc):
     """After a lock screen transition, require a second stable observation."""
-    state = rpc("screen.unlock", {})
-    if state.get("was_locked") or state.get("was_screen_off"):
-        time.sleep(4)
-        state = rpc("screen.unlock", {})
-        if state.get("was_locked") or state.get("was_screen_off"):
-            raise RuntimeError("Test phone locked again during wake")
-    else:
-        time.sleep(2)
-    if state.get("locked") is not False or state.get("screen_off") is not False:
-        raise RuntimeError("Cannot confirm an unlocked test display")
+    measure.confirm_wake(rpc, time.sleep, settle=2)
 
 
 def run(args):
@@ -219,6 +216,10 @@ def run(args):
                     header = stages.snapshot(pid, stores=True)
                     if stages.header(header)[0] != freq or stages.HEADER.unpack_from(header)[1] != 1:
                         raise RuntimeError("Expected matching graphics store and FIFO clocks")
+                if args.irq:
+                    header = stages.snapshot(pid, irq=True)
+                    if stages.header(header)[0] != freq or stages.HEADER.unpack_from(header)[1] != 1:
+                        raise RuntimeError("Expected matching interrupt and FIFO clocks")
             presents.header(presents.snapshot(pid))
         if measure.session(args.vm) != state:
             raise RuntimeError("Test phone changed")
@@ -254,7 +255,7 @@ def run(args):
                     row = shift(reference, motion(q, slot, sample, leg=leg, delay=delay, speed=args.speed))
                 else:
                     row = timing(q, pid, slot, leg, args.stages, delay, probe, capture, args.speed,
-                                 args.stores)
+                                 args.stores, args.irq)
                 if args.delay:
                     row = dict(lead_ms=round(1000 * delay), **row)
                 values = dict(trial=i, position=pos, turn_ms=round(1000 * (slot + lead) / HZ), **row)
@@ -287,6 +288,7 @@ if __name__ == "__main__":
     parser.add_argument("--fifo", type=Path, help="Write private v4 FIFO timelines and block counters to new JSONL")
     parser.add_argument("--activity", action="store_true", help="Measure app CPU cycles and move acknowledgements around the nominal return")
     parser.add_argument("--stores", action="store_true", help="Include the optional graphics MMIO timing probe")
+    parser.add_argument("--irq", action="store_true", help="Also capture virtual timer and graphics interrupts")
     sweep = parser.add_mutually_exclusive_group()
     sweep.add_argument("--delay", action="store_true", help="Delay a short sweep to match a longer return time")
     sweep.add_argument("--speed", action="store_true", help="Use a 48% outward swipe with three return speeds")
@@ -294,6 +296,8 @@ if __name__ == "__main__":
     parser.add_argument("--hold", action="store_true", help="Measure positions instead of timing")
     parser.add_argument("--repeats", type=int, default=4, choices=range(1, 13))
     args = parser.parse_args()
+    if args.irq and not args.stores:
+        parser.error("--irq requires --stores")
     if args.stores and not args.fifo:
         parser.error("--stores requires --fifo")
     if args.fifo:

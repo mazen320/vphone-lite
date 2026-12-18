@@ -10,6 +10,28 @@ from unittest.mock import Mock, patch
 import topology as placement
 
 
+class DisplayWake(unittest.TestCase):
+    def test_slow_wake_rechecks_before_input(self):
+        from measure import confirm_wake
+        ready = dict(locked=False, screen_off=False)
+        rpc = Mock(side_effect=[RuntimeError("the display did not turn on within 10 s"),
+                                dict(ready, was_locked=True), ready])
+        sleep = Mock()
+        confirm_wake(rpc, sleep)
+        self.assertEqual(rpc.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+        for call in rpc.call_args_list:
+            self.assertEqual(call.args, ("screen.unlock", {}))
+
+    def test_wake_failure_is_bounded(self):
+        from measure import confirm_wake
+        for msg, count in (("the display did not turn on within 10 s", 3), ("service failed", 1)):
+            rpc = Mock(side_effect=RuntimeError(msg))
+            with self.assertRaisesRegex(RuntimeError, msg):
+                confirm_wake(rpc, Mock())
+            self.assertEqual(rpc.call_count, count)
+
+
 class CpuPlacement(unittest.TestCase):
     def setUp(self):
         self.group = dict(mib=96, mask=0xffff, cores=8, pairs=[3 << (i*2) for i in range(8)])

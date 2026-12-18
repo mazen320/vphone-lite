@@ -379,7 +379,7 @@ def main():
         def sample():
             return bench.screen_sample(q, path)
 
-        rpc("screen.unlock")
+        measure.confirm_wake(rpc)
         rpc("input.button", {"name": "home"})
         time.sleep(3)
         if args.button:

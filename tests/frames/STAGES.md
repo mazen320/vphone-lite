@@ -66,6 +66,26 @@ The extra ring uses the same Windows performance counter and a separate mapping.
 
 The [exporter](stores.py) checks the complete per-CPU sequence and uses the worst presentation interval selected by [fifo.py](fifo.py). The longest measured lock wait is clipped to the interval. The display columns require an unambiguous wake and exactly one overlapping dispatch at the wake timestamp. A write can start before the previous presentation. Time between the two lock markers includes instrumentation and descheduling. A short wait here leaves work before the MMIO helper, other lock sites and the guest scheduler unmeasured. Keep the raw capture private.
 
+## Measure virtual timer and graphics interrupts
+
+Follow the store instructions above. Apply [irq.patch](irq.patch) to the same QEMU source tree before compiling the test engine. Keep both probes out of production builds. Set the following in the environment used to start the instrumented phone. Enable the Vulkan timing layer as above.
+
+```powershell
+$env:VPHONE_LITE_STAGES = '4'
+$env:VPHONE_LITE_STORES = '1'
+$env:VPHONE_LITE_IRQ = '1'
+```
+
+Once a dedicated test phone is ready, use fresh output paths.
+
+```powershell
+python -B tests/frames/boundary.py --checkout $source --vm $phone --delay --repeats 4 --stores --irq --activity --fifo .build/irq.jsonl --out .build/irq-returns.csv
+python -B tests/frames/irq.py .build/irq.jsonl
+python -B tests/frames/stores.py .build/irq.jsonl
+```
+
+The [interrupt report](IRQ.md) explains the four overlapping windows and how to count each gesture once. The ring rejects incomplete records and captures that span its full capacity. Keep the original timelines local.
+
 ## Make the test build
 
 Use the [native build instructions](../../native/README.md). From MSYS2 CLANG64, give the script a new folder without spaces. It applies [the renderer hooks](renderer.patch) to the pinned reims-vgpu source and adds the [Windows recorder](stages.rs) to the candidate only.
