@@ -8,6 +8,8 @@ The [block entry experiments](ENTRY.md) include an interrupt test and a user-mod
 
 ## Direct conditional exits
 
+[Four iOS boots and two synthetic timing series](../phone/DIRECT-EXITS.md) showed a launch improvement, a regression on mixed branches and continued scrolling pauses. This is an opt-in developer experiment.
+
 The [direct exit experiment](../../native/direct-exits.patch) removes a jump from some taken ARM64 branches on Windows x64. In packed mode, a conditional jump can lead to a short piece of generated code whose only job once linked is to jump to the next translated block. This option retargets the conditional jump itself. An unlinked jump still points to its original fallback. The destination still checks for interrupts.
 
 This requires a private forward label reached by one conditional branch with no intervening work before the packed exit. The emitter aligns the 32-bit branch displacement for atomic replacement. It pads before the compare so the compare and conditional jump remain adjacent. Alignment and changed code layout can cost performance even if the branch falls through. Blocks with other work on the exit path retain the ordinary jump. So do builds with plugins, 192-byte records and buffers whose full address span exceeds 2 GiB. Larger buffers can need an indirect jump stub after the displacement, where the conditional instruction has a live fallthrough path.
